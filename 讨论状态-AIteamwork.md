@@ -86,3 +86,12 @@
 - [x] 版本 0.5.0，exe 重出 `dist\aiteamwork.exe` **7,142,912 B**（内嵌 0.5.0×2、`absent_decision` 在二进制中、无 0.4.0 残留）。
 - [x] 交付提交 `eae97d0`（`d05ba1e` 之后的 P2 修复 + 5 测试 + UI + 文档 + v0.5.0）已推送 `origin/main`。
 - [x] dist/HEAD 对齐复核：提交后 `ui/app.js` 比旧 exe 新（exe 未内嵌最新 UI），已在 `eae97d0` 之上重编 `dist\aiteamwork.exe` **7,142,912 B**，二进制内确认 `缺席说明`×3、`is-absent`×3、`m-absent`×4、`absent_decision`×2、`0.5.0`×2、无 `0.4.0`；`dist/` 不入库。
+### UI 左右结构（harness 式）证据 — pi
+- [x] `ui/index.html` 重写为 `#sidebar`（品牌 / 新建对话 / 最近会话 / 设置·退出）+ `#main`（顶栏 / 讨论区 / 输入区）；`ui/style.css` `#app` 改 row、侧栏 `flex: 0 0 250px`、☰ 折叠 `#app.side-collapsed #sidebar{display:none}`、`.session-item`/`.session-group`/`.history`/`.h-*` 全套。
+- [x] `ui/app.js`：`loadSessions`/`renderSessions`（今天/昨天/本周/更早分组，`viewing||sessionId||lastSession` 高亮）/`openSession`（`/api/session/{id}/board` → `stripBoardNoise` 剥机器锚点与 `aiteamwork-verdict` 围栏 → 只读回看）/`newChat`/`hideHistory`/`setSessionTitle`；讨论进行中禁止新建与回看（防丢在途流）。后端零改动。
+- [x] 修复 `mergeMeta` 竞态（实测 `meta.mode` 变 nil）：新增 `metaMu` 持锁 + `readMetaStable`（非 NotExist 读失败重试 5×2ms），并行 `speaker_end` 不再整写丢基础字段。
+- [x] 文档 §9 重写为「左侧栏 / 右侧主区·顶栏 / 讨论区 / 输入区」四条 + 回看只读约束段。
+- [x] 静态与测试：`node --check` OK、`gofmt -l` 空、`go vet` OK、`go test -v -count=1` **57 顶层 PASS / 0 FAIL / 0 SKIP**（7.15s）。
+- [x] 根因定位：仓库根目录遗留旧 `aiteamwork.exe`（10,297,856 B，16:58:57，早于 UI 重构）——双击的是它，故看到旧「顶栏 + 三栏流」结构。现 `dist\aiteamwork.exe` 与根目录 exe 均已重出为 **7,156,224 B**（同一构建）。
+- [x] 运行时实测：启动 `dist\aiteamwork.exe`（PID 23920，PORT 11357）→ GET `/` 含 `id="sidebar"`/`id="btnNew"`/`id="sessionList"`/`id="main"`、`新建对话`×3、`最近会话`×2；GET `/ui/style.css` 含 `0 0 250px`；二进制串 `新建对话`×8、`最近会话`×8、`sessionList`×3、`side-collapsed`×2、`只读回看`×2、`0.5.0`×3、`0.4.0`×0；POST `/api/quit` 返回 200 且进程退出。
+- [x] 提交 `2b47827`（UI 左右结构 + meta 竞态修复 + 文档 §9）已推送 `origin/main`。
