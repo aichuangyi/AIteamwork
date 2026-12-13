@@ -14,6 +14,8 @@ const state = {
   sessionId: null,
   lastSession: null, // 最近一场会话 id（结束后仍可导出/回看）
   lastSeq: 0,
+  sessions: [],        // /api/sessions 列表（侧栏「最近会话」）
+  viewing: null,       // 正在回看的会话 id（只读）；与会话进行中的 sessionId 互斥
   reconnects: 0, // 重连限流计数：收到新消息才清零（B4）
   columns: {},         // speakerID -> {root, nameEl, stateEl, reasonEl, bodyEl, done}
   usage: {},           // speakerID -> {prompt, completion}
@@ -102,6 +104,10 @@ function renderSettings() {
   cfg.models.forEach((m, idx) => {
     box.appendChild(buildModelCard(m, idx, cfg.hasKeys[idx] ?? false));
   });
+  // 顶栏提示只在「Key 不够 2 个」时出现（能开跑就收起，省一行噪声）
+  const readyKeys = (cfg.hasKeys || []).filter(Boolean).length;
+  const hint = $("topHint");
+  if (hint) hint.hidden = readyKeys >= 2;
 }
 
 function buildModelCard(m, idx, hasKey) {
@@ -301,6 +307,8 @@ async function startDebate() {
       body: JSON.stringify({ question, mode: state.mode }),
     });
     resetBoard();
+    state.viewing = null;          // 新一轮讨论退出「只读回看」
+    setSessionTitle(question);
     state.sessionId = r.sessionID;
     state.running = true;
     $("btnSend").hidden = true;
@@ -435,6 +443,7 @@ function finishRun(status) {
   state.running = false;
   state.lastSession = state.sessionId; // 保留：结束后仍可导出/回看
   state.sessionId = null;
+  state.viewing = null;
   $("btnSend").hidden = false;
   $("btnStop").hidden = true;
   $("btnSend").disabled = false;
@@ -443,6 +452,7 @@ function finishRun(status) {
       c.stateEl.textContent = "未发言";
     }
   });
+  loadSessions(); // 结束后刷新侧栏「最近会话」
 }
 
 function resetBoard() {
@@ -455,6 +465,8 @@ function resetBoard() {
   const mb = $("minorityBox"); if (mb) { mb.hidden = true; mb.innerHTML = ""; }
   $("costBar").hidden = true;
   $("exportRow").hidden = true;
+  hideHistory();               // 回看视图与实时讨论区互斥
+  $("columns").hidden = false;  // 回看时隐藏的多栏恢复
   updateCost();
 }
 
@@ -646,9 +658,197 @@ async function exportSession(format) {
   }
 }
 
+/* ---------- 左侧栏：新建对话 / 最近会话 / 回看（harness 结构） ---------- */
+
+const MODE_LABEL = { relay: "接力", roundtable: "圆桌" };
+
+// /api/sessions 摘要：id / question / mode / total / time(RFC3339)
+async function loadSessions() {
+  let list = [];
+  try {
+    list = await api("/api/sessions");
+  } catch {
+    list = []; // 首次启动还没有会话目录，不当成错误
+  }
+  state.sessions = Array.isArray(list) ? list : [];
+  renderSessions();
+}
+
+// 会话时间：优先 meta.startedAt，回退目录名 20260101-101010-N
+function sessionTime(s) {
+  const t = Date.parse((s && s.time) || "");
+  if (!Number.isNaN(t)) return t;
+  const m = ((s && s.id) || "").match(/^(\d{8})-(\d{6})/);
+  if (!m) return 0;
+  const iso = `${m[1].slice(0, 4)}-${m[1].slice(4, 6)}-${m[1].slice(6, 8)}T` +
+    `${m[2].slice(0, 2)}:${m[2].slice(2, 4)}:${m[2].slice(4, 6)}`;
+  const p = Date.parse(iso);
+  return Number.isNaN(p) ? 0 : p;
+}
+
+function dayBucket(t) {
+  if (!t) return "更早";
+  const d = new Date(t);
+  const now = new Date();
+  const a = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const b = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const days = Math.round((b - a) / 86400000);
+  if (days <= 0) return "今天";
+  if (days === 1) return "昨天";
+  if (days <= 7) return "本周";
+  return "更早";
+}
+
+function renderSessions() {
+  const box = $("sessionList");
+  if (!box) return;
+  const items = state.sessions.slice().sort((x, y) => sessionTime(y) - sessionTime(x));
+  box.innerHTML = "";
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "side-empty";
+    empty.textContent = "暂无会话";
+    box.appendChild(empty);
+    return;
+  }
+  const activeSid = state.viewing || state.sessionId || state.lastSession;
+  let lastGroup = null;
+  items.forEach((s) => {
+    const g = dayBucket(sessionTime(s));
+    if (g !== lastGroup) {
+      const gh = document.createElement("div");
+      gh.className = "session-group";
+      gh.textContent = g;
+      box.appendChild(gh);
+      lastGroup = g;
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "session-item" + (s.id === activeSid ? " active" : "");
+    btn.dataset.sid = s.id;
+    btn.title = s.question || s.id || "";
+    const q = document.createElement("span");
+    q.className = "s-q";
+    q.textContent = s.question || "（无问题文本）";
+    const meta = document.createElement("span");
+    meta.className = "s-meta";
+    const t = sessionTime(s);
+    const hhmm = t ? new Date(t).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : "--:--";
+    meta.textContent = `${MODE_LABEL[s.mode] || s.mode || "—"} · ${hhmm}`;
+    btn.append(q, meta);
+    box.appendChild(btn);
+  });
+}
+
+function setSessionTitle(text) {
+  const el = $("sessionTitle");
+  if (!el) return;
+  el.textContent = text || "";
+  el.hidden = !text;
+}
+
+function hideHistory() {
+  const v = $("historyView");
+  if (!v) return;
+  v.hidden = true;
+  v.innerHTML = "";
+}
+
+// 回看：board.md 去掉机器锚点与 aiteamwork-verdict 围栏后按 Markdown 渲染（只读，§8 口径）
+function stripBoardNoise(md) {
+  return md
+    .replace(/```aiteamwork-verdict[\s\S]*?```/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "");
+}
+
+function showHistory(meta, board) {
+  const v = $("historyView");
+  if (!v) return;
+  v.innerHTML = "";
+  const head = document.createElement("div");
+  head.className = "h-head";
+  const q = document.createElement("div");
+  q.className = "h-q";
+  q.textContent = meta.question || "（无问题文本）";
+  const m = document.createElement("div");
+  m.className = "h-meta";
+  const t = sessionTime(meta);
+  m.textContent =
+    `${MODE_LABEL[meta.mode] || meta.mode || "—"} · ` +
+    `${t ? new Date(t).toLocaleString("zh-CN") : "—"} · ${meta.id || ""} · 只读回看`;
+  head.append(q, m);
+  const body = document.createElement("div");
+  body.className = "h-body col-body";
+  body.innerHTML = renderMarkdown(stripBoardNoise(board || ""));
+  v.append(head, body);
+  $("emptyState").hidden = true;
+  $("columns").hidden = true;
+  $("roundBanner").hidden = true;
+  const mb = $("minorityBox");
+  if (mb) { mb.hidden = true; mb.innerHTML = ""; }
+  $("exportRow").hidden = false; // 历史会话同样可导出（走 lastSession）
+  v.hidden = false;
+  setSessionTitle(meta.question || "");
+  $("board").scrollTop = 0;
+}
+
+// 新建对话：清空讨论区回到空状态（讨论中不允许，避免丢掉在途流）
+function newChat() {
+  if (state.running) {
+    toast("讨论进行中，先点「停止」再新建对话", true);
+    return;
+  }
+  closeStream();
+  state.sessionId = null;
+  state.viewing = null;
+  state.lastSeq = 0;
+  resetBoard();
+  $("emptyState").hidden = false;
+  $("exportRow").hidden = true;
+  $("btnSend").hidden = false;
+  $("btnStop").hidden = true;
+  const q = $("question");
+  q.value = "";
+  q.style.height = "auto";
+  $("btnSend").disabled = true;
+  setSessionTitle("");
+  renderSessions();
+  q.focus();
+}
+
+async function openSession(sid) {
+  if (!sid) return;
+  if (state.running) {
+    toast("讨论进行中，先点「停止」再回看历史会话", true);
+    return;
+  }
+  if (state.viewing === sid && !$("historyView").hidden) return; // 已在该会话上
+  let r;
+  try {
+    r = await api(`/api/session/${encodeURIComponent(sid)}/board`);
+  } catch (err) {
+    toast("读取会话失败：" + err.message, true);
+    return;
+  }
+  const meta = state.sessions.find((s) => s.id === sid) || { id: sid };
+  state.lastSession = sid;
+  state.viewing = sid;
+  state.sessionId = null;
+  state.lastSeq = 0;
+  showHistory(meta, r.board || "");
+  renderSessions();
+}
 /* ---------- 交互绑定 ---------- */
 
 function bindUI() {
+  $("btnNew").addEventListener("click", newChat);
+  $("btnSidebar").addEventListener("click", () => {
+    $("app").classList.toggle("side-collapsed");
+  });
+  $("sessionList").addEventListener("click", (e) => {
+    const item = e.target.closest(".session-item");
+    if (item && item.dataset.sid) openSession(item.dataset.sid);
+  });
   $("btnSettings").addEventListener("click", () => { $("settings").hidden = false; });
   $("btnSettingsClose").addEventListener("click", () => { $("settings").hidden = true; });
   $("btnSaveConfig").addEventListener("click", saveConfig);
@@ -693,6 +893,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("ver").textContent = "v" + (window.AITEAMWORK_VERSION || "0.1.0");
   bindUI();
   loadConfig().catch((err) => toast("配置加载失败：" + err.message, true));
+  loadSessions(); // 侧栏「最近会话」
 });
 
 // 缺席（§3.4）：该列标灰显示「本轮缺席」+ 原因；绝不隐藏该列（隐藏等于悄悄改分母）。

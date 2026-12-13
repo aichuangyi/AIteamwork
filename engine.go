@@ -541,15 +541,41 @@ func readMeta(dir string) map[string]any {
 	return m
 }
 
+// metaMu 串行化 meta 的「读-改-写」：圆桌并行发言时多个 speaker_end 会同时 mergeMeta，
+// 不加锁就可能读到半途版本再整写，把 question/mode 等基础字段抹掉（实测 meta.mode 变 nil）。
+var metaMu sync.Mutex
+
 // mergeMeta 读现有 meta、合并 patch（顶层 key 覆盖）、再原子整写（B1）。
 // writeMeta 是整写：finishAs/accumulateUsage 直接传 patch 会把
 // question/mode/models/total/startedAt 等已有字段抹掉，必须走 merge。
 func mergeMeta(dir string, patch map[string]any) {
-	m := readMeta(dir)
+	metaMu.Lock()
+	defer metaMu.Unlock()
+	m := readMetaStable(dir)
 	for k, v := range patch {
 		m[k] = v
 	}
 	writeMeta(dir, m)
+}
+
+// readMetaStable：writeMeta 用临时文件 + rename 落盘，rename 覆盖的瞬间在 Windows 上
+// 读到 sharing violation 属正常现象；读失败但文件仍在时短暂重试，绝不当成「没有 meta」，
+// 否则整写只剩 patch，question/mode/startedAt 这些基础字段会一起丢。
+func readMetaStable(dir string) map[string]any {
+	path := filepath.Join(dir, "meta.json")
+	for i := 0; i < 5; i++ {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			m := map[string]any{}
+			if json.Unmarshal(data, &m) == nil {
+				return m
+			}
+		} else if os.IsNotExist(err) {
+			return map[string]any{}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	return readMeta(dir)
 }
 
 func getInt(m map[string]any, key string) int {
