@@ -86,7 +86,7 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 			}
 		}
 		ledger = parkStaleIssues(ledger, k)
-		lastRes = checkConvergence(ledger, verdicts, invalid)
+		lastRes = checkConvergence(ledger, present, verdicts, invalid)
 		saveLedger(s.Dir, ledger)
 		hub.publish("round_end", map[string]any{
 			"round": k, "open": ledger.openCount(),

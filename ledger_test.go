@@ -90,7 +90,7 @@ func TestConvergenceUnanimous(t *testing.T) {
 		"model-2": {Verdict: "AGREE"},
 		"model-3": {Verdict: "AGREE"},
 	}
-	res := checkConvergence(l, verdicts, nil)
+	res := checkConvergence(l, []string{"model-1", "model-2", "model-3"}, verdicts, nil)
 	if !res.Converged || res.Label != "全体共识（3/3）" {
 		t.Fatalf("got %+v", res)
 	}
@@ -104,7 +104,7 @@ func TestConvergenceNotWhenDisagree(t *testing.T) {
 		"model-2": {Verdict: "AGREE"},
 		"model-3": {Verdict: "DISAGREE", Objections: []Objection{{ID: "I1", Status: issueOpen, Reason: "反例"}}},
 	}
-	res := checkConvergence(l, verdicts, nil)
+	res := checkConvergence(l, []string{"model-1", "model-2", "model-3"}, verdicts, nil)
 	if res.Converged {
 		t.Fatal("有 DISAGREE 时不应收敛")
 	}
@@ -124,7 +124,7 @@ func TestConvergenceNotWhenOpenRemains(t *testing.T) {
 		"model-2": {Verdict: "AGREE"},
 		"model-3": {Verdict: "AGREE"},
 	}
-	res := checkConvergence(l, verdicts, nil)
+	res := checkConvergence(l, []string{"model-1", "model-2", "model-3"}, verdicts, nil)
 	if res.Converged {
 		t.Fatal("open 未清零时即使全员 AGREE 也不收敛")
 	}
@@ -146,7 +146,7 @@ func TestConvergenceStrictMajorityN5(t *testing.T) {
 	if l.openCount() != 2 {
 		t.Fatalf("前提构造错误：应有 2 条 open，got %d", l.openCount())
 	}
-	res := checkConvergence(l, verdicts, nil)
+	res := checkConvergence(l, []string{"model-1", "model-2", "model-3", "model-4", "model-5"}, verdicts, nil)
 	if res.Converged {
 		t.Fatal("open 未清零（N=5 两位 DISAGREE 各提异议）不应收敛")
 	}
@@ -162,7 +162,7 @@ func TestConvergenceStrictMajorityN5(t *testing.T) {
 	if l2.openCount() != 0 {
 		t.Fatalf("前提构造错误：两位提出方关闭后应 open=0，got %d", l2.openCount())
 	}
-	res2 := checkConvergence(l2, verdicts, nil)
+	res2 := checkConvergence(l2, []string{"model-1", "model-2", "model-3", "model-4", "model-5"}, verdicts, nil)
 	if !res2.Converged || res2.Label != "多数共识（3/5，2 位保留意见）" {
 		t.Fatalf("N=5 严格多数应收敛并打多数共识标签，got %+v", res2)
 	}
@@ -177,7 +177,7 @@ func TestInvalidAGREEDowngraded(t *testing.T) {
 		"model-3": {Verdict: "AGREE"},
 	}
 	invalid := map[string]bool{"model-1": true}
-	res := checkConvergence(l, verdicts, invalid)
+	res := checkConvergence(l, []string{"model-1", "model-2", "model-3"}, verdicts, invalid)
 	if res.Converged {
 		t.Fatal("校验失败的 AGREE 降级后 2/3 不满足全员，不应收敛")
 	}
@@ -190,5 +190,52 @@ func TestStrictMajorityMonotonic(t *testing.T) {
 		if got := strictMajority(n); got != w {
 			t.Fatalf("strictMajority(%d) = %d, want %d", n, got, w)
 		}
+	}
+}
+
+// P1 修复口径：分母 = 在场模型数。解析/校验失败计入分母但不计 AGREE（弃权即通过是缺陷）。
+// 三个场景：一家失败不收敛；三家全失败不收敛；四家一家失败门槛仍为 3。
+func TestConvergenceDenominatorIncludesFailed(t *testing.T) {
+	present3 := []string{"model-1", "model-2", "model-3"}
+
+	// 场景一：3 家中 1 家表态解析失败（invalid）→ 2/3 不满足全员口径，不收敛
+	l := newLedger()
+	verdicts := map[string]*Verdict{
+		"model-2": {Verdict: "AGREE"},
+		"model-3": {Verdict: "AGREE"},
+	}
+	invalid := map[string]bool{"model-1": true} // model-1 没给出围栏块
+	res := checkConvergence(l, present3, verdicts, invalid)
+	if res.Converged {
+		t.Fatal("一家解析失败时 2/3 不满足 N=3 全员口径，不应收敛")
+	}
+	if res.Total != 3 || res.AGREE != 2 {
+		t.Fatalf("分母应为在场数 3、AGREE 2，got Total=%d AGREE=%d", res.Total, res.AGREE)
+	}
+
+	// 场景二：三家全解析失败 → 0/3，绝不收敛（此前会打出「全体共识（0/0）」）
+	verdictsAll := map[string]*Verdict{}
+	invalidAll := map[string]bool{
+		"model-1": true, "model-2": true, "model-3": true,
+	}
+	res = checkConvergence(l, present3, verdictsAll, invalidAll)
+	if res.Converged {
+		t.Fatal("三家全失败必须不收敛（弃权即通过是缺陷）")
+	}
+	if res.Total != 3 || res.AGREE != 0 {
+		t.Fatalf("分母应为在场数 3、AGREE 0，got Total=%d AGREE=%d", res.Total, res.AGREE)
+	}
+
+	// 场景三：N=4 一家失败，门槛仍是 strictMajority(4)=3：3 AGREE → 多数共识（3/4）
+	present4 := []string{"model-1", "model-2", "model-3", "model-4"}
+	verdicts4 := map[string]*Verdict{
+		"model-1": {Verdict: "AGREE"},
+		"model-2": {Verdict: "AGREE"},
+		"model-3": {Verdict: "AGREE"},
+	}
+	invalid4 := map[string]bool{"model-4": true}
+	res = checkConvergence(l, present4, verdicts4, invalid4)
+	if !res.Converged || res.Label != "多数共识（3/4，1 位保留意见）" {
+		t.Fatalf("N=4 一家失败门槛仍为 3，应多数共识（3/4），got %+v", res)
 	}
 }

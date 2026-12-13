@@ -207,15 +207,16 @@ type ConvergenceResult struct {
 
 // checkConvergence 收敛判定：open=0 且——
 // N=2–3 全员 AGREE；N≥4 严格多数（⌊N/2⌋+1）。
-// verdicts：speaker→表态；invalid：表态校验失败的 speaker（AGREE 降级 DISAGREE 计）。
-func checkConvergence(l *Ledger, verdicts map[string]*Verdict, invalid map[string]bool) ConvergenceResult {
-	n := len(verdicts)
+// present：在场模型（分母口径：解析失败/校验失败/DISAGREE 都计入分母，只是不计 AGREE，
+// 杜绝"弃权即通过"）；verdicts：speaker→表态；invalid：表态校验失败的 speaker。
+func checkConvergence(l *Ledger, present []string, verdicts map[string]*Verdict, invalid map[string]bool) ConvergenceResult {
+	n := len(present)
 	agree := 0
-	for speaker, v := range verdicts {
+	for _, speaker := range present {
 		if invalid[speaker] {
-			continue // 校验失败的 AGREE 降级为 DISAGREE
+			continue // 校验失败的 AGREE 降级为 DISAGREE：计入分母，不计 AGREE
 		}
-		if strings.EqualFold(strings.TrimSpace(v.Verdict), "AGREE") {
+		if v, ok := verdicts[speaker]; ok && strings.EqualFold(strings.TrimSpace(v.Verdict), "AGREE") {
 			agree++
 		}
 	}
