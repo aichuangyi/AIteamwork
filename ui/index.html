@@ -11,7 +11,33 @@
   <!-- 左侧栏（harness 结构）：品牌 / 新建对话 / 最近会话 / 模型、设置、退出 -->
   <aside id="sidebar">
     <div class="side-head">
-      <span class="logo">◆</span>
+      <span class="logo" aria-hidden="true">
+        <!-- 与 tools/make_icon.ps1 同几何：圆环中线 r=11.168/32，三点在 -90/150/30 度 -->
+        <svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" focusable="false">
+          <defs>
+            <linearGradient id="lgPlate" x1="0.25" y1="0.067" x2="0.75" y2="0.933">
+              <stop offset="0" stop-color="#F5F3FF"/><stop offset="1" stop-color="#ECFEFF"/>
+            </linearGradient>
+            <linearGradient id="lgRing" x1="0.213" y1="0.09" x2="0.787" y2="0.91">
+              <stop offset="0" stop-color="#0891B2"/><stop offset="0.5" stop-color="#4F46E5"/><stop offset="1" stop-color="#C026D3"/>
+            </linearGradient>
+            <linearGradient id="lgDotA" x1="0.329" y1="0.03" x2="0.671" y2="0.97">
+              <stop offset="0" stop-color="#0891B2"/><stop offset="1" stop-color="#056880"/>
+            </linearGradient>
+            <linearGradient id="lgDotB" x1="0.329" y1="0.03" x2="0.671" y2="0.97">
+              <stop offset="0" stop-color="#4F46E5"/><stop offset="1" stop-color="#3832A4"/>
+            </linearGradient>
+            <linearGradient id="lgDotC" x1="0.329" y1="0.03" x2="0.671" y2="0.97">
+              <stop offset="0" stop-color="#C026D3"/><stop offset="1" stop-color="#8A1B98"/>
+            </linearGradient>
+          </defs>
+          <rect x="1.12" y="1.12" width="29.76" height="29.76" rx="7.2" fill="url(#lgPlate)"/>
+          <circle cx="16" cy="16" r="11.168" fill="none" stroke="url(#lgRing)" stroke-width="2.624"/>
+          <circle cx="16" cy="4.832" r="3.2" fill="url(#lgDotA)"/>
+          <circle cx="6.329" cy="21.584" r="3.2" fill="url(#lgDotB)"/>
+          <circle cx="25.671" cy="21.584" r="3.2" fill="url(#lgDotC)"/>
+        </svg>
+      </span>
       <span class="side-title">AIteamwork</span>
       <span class="ver" id="ver">v0.5.0</span>
     </div>
