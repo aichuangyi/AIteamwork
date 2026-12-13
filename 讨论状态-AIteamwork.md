@@ -84,3 +84,5 @@
 - [x] 测试：`TestRelayRetryExhaustedThenAbsent`、`TestRetryEmptyResponseNotWritten`、`TestRelayAllAbsentIsError`、`TestRoundtableAbsentKeepsDenominatorAndDiscloses`、`TestApplyAbsentMinority`；`TestExportPasteIncludesDisclosure` 增 `absentMd` 断言。**57 顶层 PASS，0 FAIL/SKIP（7.9s）**。
 - [x] 文档 §3.4「重试与缺席」写死四条口径 + 重试参数 + 披露措辞区分。
 - [x] 版本 0.5.0，exe 重出 `dist\aiteamwork.exe` **7,142,912 B**（内嵌 0.5.0×2、`absent_decision` 在二进制中、无 0.4.0 残留）。
+- [x] 交付提交 `eae97d0`（`d05ba1e` 之后的 P2 修复 + 5 测试 + UI + 文档 + v0.5.0）已推送 `origin/main`。
+- [x] dist/HEAD 对齐复核：提交后 `ui/app.js` 比旧 exe 新（exe 未内嵌最新 UI），已在 `eae97d0` 之上重编 `dist\aiteamwork.exe` **7,142,912 B**，二进制内确认 `缺席说明`×3、`is-absent`×3、`m-absent`×4、`absent_decision`×2、`0.5.0`×2、无 `0.4.0`；`dist/` 不入库。
