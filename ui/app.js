@@ -91,6 +91,10 @@ const I18N = {
     newChat: "新建对话", recent: "最近会话", noSessions: "暂无会话",
     models: "模型", settings: "设置", quit: "退出",
     relay: "接力", roundtable: "圆桌",
+    quickTitle: "快速", quickMeta: "接力 · 1 轮", quickCost: "约 ¥0.02",
+    quickDesc: "几个人依次发表意见，最后一位汇总。",
+    discTitle: "讨论", discMeta: "圆桌 · 辩到共识", discCost: "约 ¥0.15 起",
+    discDesc: "先各自盲答，再互相辩论，直到没有异议；如果没有达成共识，会明确告诉你还差哪些意见。",
     topHint: "先在「模型」面板填好至少 3 个模型的 API Key",
     emptyTitle: "提出一个问题，多个模型轮流讨论直到共识",
     emptyHint: "先在「模型」面板填好至少 3 个模型的 API Key，然后在此提问",
@@ -119,6 +123,10 @@ const I18N = {
     newChat: "New chat", recent: "Recent", noSessions: "No sessions yet",
     models: "Models", settings: "Settings", quit: "Quit",
     relay: "Relay", roundtable: "Roundtable",
+    quickTitle: "Quick", quickMeta: "Relay · 1 round", quickCost: "≈ ¥0.02",
+    quickDesc: "Models speak in turn; the last one summarizes.",
+    discTitle: "Discussion", discMeta: "Roundtable · to consensus", discCost: "≈ ¥0.15+",
+    discDesc: "Blind first answers, then debate until no objections; if no consensus, you'll be told exactly which views are still open.",
     topHint: "Fill API keys for at least 3 models in the Models panel first",
     emptyTitle: "Ask a question — the models debate until they agree",
     emptyHint: "Fill API keys for at least 3 models in the Models panel, then ask here",
@@ -228,6 +236,27 @@ function showPanel(id) {
   ["modelPanel", "settingsPanel"].forEach((p) => { $(p).hidden = p !== id; });
   $("btnModels").classList.toggle("active", id === "modelPanel");
   $("btnSettings").classList.toggle("active", id === "settingsPanel");
+}
+
+/* 首页（居中大信息框）与讨论态互斥：首页只留发布任务的框；讨论 / 回看时只留底栏 */
+function showHome(on) {
+  const box = $("homeBox");
+  const comp = $("composer");
+  if (box) box.hidden = !on;
+  if (comp) comp.hidden = on;
+}
+
+/* 发布任务时的模式选择（快速=接力 / 讨论=圆桌）：卡片高亮 + 单选同步 + 修订行可见性 */
+function selectMode(mode) {
+  state.mode = mode === "roundtable" ? "roundtable" : "relay";
+  document.querySelectorAll("#modeCards .mode-card").forEach((card) => {
+    const on = card.dataset.mode === state.mode;
+    card.classList.toggle("active", on);
+    const input = card.querySelector("input");
+    if (input) input.checked = on;
+  });
+  const revRow = $("revRow");
+  if (revRow) revRow.hidden = state.mode === "roundtable"; // 圆桌轮次由引擎调度，第 2 轮修订不适用
 }
 
 async function openDir(target) {
@@ -519,7 +548,7 @@ function renderSettings() {
   $("cfgSidebarCollapsed").checked = !!s.sidebarCollapsed;
   $("cfgHideCost").checked = !!s.hideCost;
   $("cfgTimeout").value = s.timeoutSec || 120;
-  $("cfgMaxRounds").value = s.maxRounds || 6;
+  $("cfgMaxRounds").value = s.maxRounds || 5;
   $("cfgLanguage").value = s.language || "zh";
   $("cfgRevision").checked = !!s.enableRevision;
   $("revRow").hidden = state.mode === "roundtable"; // 圆桌轮次由引擎调度，第 2 轮修订不适用
@@ -543,7 +572,7 @@ function syncSettingsFromUI() {
   s.sidebarCollapsed = $("cfgSidebarCollapsed").checked;
   s.hideCost = $("cfgHideCost").checked;
   s.timeoutSec = parseInt($("cfgTimeout").value, 10) || 120;
-  s.maxRounds = parseInt($("cfgMaxRounds").value, 10) || 6;
+  s.maxRounds = parseInt($("cfgMaxRounds").value, 10) || 5;
   s.language = $("cfgLanguage").value || "zh";
   s.enableRevision = $("cfgRevision").checked;
   return s;
@@ -761,6 +790,7 @@ function finishRun(status) {
   $("btnSend").hidden = false;
   $("btnStop").hidden = true;
   $("btnSend").disabled = false;
+  showHome(false);  // 结束态：首页大框隐藏，底栏保留导出/回看入口
   Object.values(state.columns).forEach((c) => {
     if (status !== "error" && !c.done) {
       c.stateEl.textContent = "未发言";
@@ -770,7 +800,7 @@ function finishRun(status) {
 }
 
 function resetBoard() {
-  $("emptyState").hidden = true;
+  showHome(false);  // 回到讨论区：首页大框让位给底栏输入区
   $("columns").innerHTML = "";
   state.columns = {};
   state.usage = {};
@@ -792,7 +822,6 @@ function showRoundBanner(text) {
 
 function ensureColumn(speaker, name, round, rev) {
   if (state.columns[speaker]) return state.columns[speaker];
-  $("emptyState").hidden = true;
   const root = document.createElement("div");
   root.className = "column";
 
@@ -1097,7 +1126,7 @@ function showHistory(meta, board) {
   body.className = "h-body col-body";
   body.innerHTML = renderMarkdown(stripBoardNoise(board || ""));
   v.append(head, body);
-  $("emptyState").hidden = true;
+  showHome(false);  // 只读回看：首页大框隐藏，底栏提供导出
   $("columns").hidden = true;
   $("roundBanner").hidden = true;
   const mb = $("minorityBox");
@@ -1119,7 +1148,7 @@ function newChat() {
   state.viewing = null;
   state.lastSeq = 0;
   resetBoard();
-  $("emptyState").hidden = false;
+  showHome(true);
   $("exportRow").hidden = true;
   $("btnSend").hidden = false;
   $("btnStop").hidden = true;
@@ -1204,15 +1233,12 @@ function bindUI() {
   $("btnExportPaste").addEventListener("click", () => exportSession("paste"));
   $("btnExportFull").addEventListener("click", () => exportSession("full"));
 
-  document.querySelectorAll("#modeTabs .tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      document.querySelectorAll("#modeTabs .tab").forEach((t) => t.classList.remove("active"));
-      tab.classList.add("active");
-      state.mode = tab.dataset.mode || "relay";
-      // 圆桌轮次由引擎调度，第 2 轮修订勾选不适用
-      const revRow = $("revRow");
-      if (revRow) revRow.hidden = state.mode === "roundtable";
-    });
+  // 模式选择在发布任务时（首页大信息框）完成：点卡片或勾选单选即切换
+  document.querySelectorAll("#modeCards .mode-card").forEach((card) => {
+    const onChange = () => selectMode(card.dataset.mode || "relay");
+    card.addEventListener("click", onChange);
+    const input = card.querySelector("input");
+    if (input) input.addEventListener("change", onChange);
   });
 
   const q = $("question");
@@ -1239,6 +1265,7 @@ function bindUI() {
 
 document.addEventListener("DOMContentLoaded", () => {
   $("ver").textContent = "v" + (window.AITEAMWORK_VERSION || "0.1.0");
+  showHome(true);  // 初始即首页大信息框（模式在发布任务时选定）
   bindUI();
   loadConfig().catch((err) => toast("配置加载失败：" + err.message, true));
   loadSessions(); // 侧栏「最近会话」

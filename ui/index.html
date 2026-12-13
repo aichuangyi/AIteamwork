@@ -63,10 +63,6 @@
   <div id="main">
     <header id="topbar">
       <button class="ghost icon" id="btnSidebar" title="折叠 / 展开侧栏">☰</button>
-      <nav class="tabs" id="modeTabs">
-        <button class="tab active" data-mode="relay" data-i18n="relay">接力</button>
-        <button class="tab" data-mode="roundtable" data-i18n="roundtable">圆桌</button>
-      </nav>
       <div class="session-title" id="sessionTitle" hidden></div>
       <div class="spacer"></div>
       <span class="top-hint" id="topHint" data-i18n="topHint">先在「模型」面板填好至少 3 个模型的 API Key</span>
@@ -80,16 +76,68 @@
     </header>
 
     <main id="stage">
+      <!-- 首页：整个页面居中的大信息框（发布任务：提问 + 选模式） -->
+      <div id="homeBox" class="home-box">
+        <div class="home-brand">
+          <span class="logo" aria-hidden="true">
+            <!-- 与 tools/make_icon.ps1 同几何：圆环中线 r=11.168/32，三点在 -90/150/30 度 -->
+            <svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" focusable="false">
+              <defs>
+                <linearGradient id="lgPlate" x1="0.25" y1="0.067" x2="0.75" y2="0.933">
+                  <stop offset="0" stop-color="#F5F3FF"/><stop offset="1" stop-color="#ECFEFF"/>
+                </linearGradient>
+                <linearGradient id="lgRing" x1="0.213" y1="0.09" x2="0.787" y2="0.91">
+                  <stop offset="0" stop-color="#0891B2"/><stop offset="0.5" stop-color="#4F46E5"/><stop offset="1" stop-color="#C026D3"/>
+                </linearGradient>
+                <linearGradient id="lgDotA" x1="0.329" y1="0.03" x2="0.671" y2="0.97">
+                  <stop offset="0" stop-color="#0891B2"/><stop offset="1" stop-color="#056880"/>
+                </linearGradient>
+                <linearGradient id="lgDotB" x1="0.329" y1="0.03" x2="0.671" y2="0.97">
+                  <stop offset="0" stop-color="#4F46E5"/><stop offset="1" stop-color="#3832A4"/>
+                </linearGradient>
+                <linearGradient id="lgDotC" x1="0.329" y1="0.03" x2="0.671" y2="0.97">
+                  <stop offset="0" stop-color="#C026D3"/><stop offset="1" stop-color="#8A1B98"/>
+                </linearGradient>
+              </defs>
+              <rect x="1.12" y="1.12" width="29.76" height="29.76" rx="7.2" fill="url(#lgPlate)"/>
+              <circle cx="16" cy="16" r="11.168" fill="none" stroke="url(#lgRing)" stroke-width="2.624"/>
+              <circle cx="16" cy="4.832" r="3.2" fill="url(#lgDotA)"/>
+              <circle cx="6.329" cy="21.584" r="3.2" fill="url(#lgDotB)"/>
+              <circle cx="25.671" cy="21.584" r="3.2" fill="url(#lgDotC)"/>
+            </svg>
+          </span>
+          <span class="home-title">AIteamwork</span>
+        </div>
+        <p class="home-tagline" data-i18n="emptyTitle">提出一个问题，多个模型轮流讨论直到共识</p>
+        <textarea id="question" rows="3" placeholder="输入问题，Enter 发送，Shift+Enter 换行…" data-i18n-ph="askPlaceholder"></textarea>
+        <div class="mode-cards" id="modeCards">
+          <label class="mode-card active" data-mode="relay">
+            <input type="radio" name="mode" value="relay" checked>
+            <div class="mc-main">
+              <div class="mc-title"><span data-i18n="quickTitle">快速</span><span class="mc-cost" data-i18n="quickCost">约 ¥0.02</span></div>
+              <div class="mc-meta" data-i18n="quickMeta">接力 · 1 轮</div>
+              <div class="mc-desc" data-i18n="quickDesc">几个人依次发表意见，最后一位汇总。</div>
+            </div>
+          </label>
+          <label class="mode-card" data-mode="roundtable">
+            <input type="radio" name="mode" value="roundtable">
+            <div class="mc-main">
+              <div class="mc-title"><span data-i18n="discTitle">讨论</span><span class="mc-cost" data-i18n="discCost">约 ¥0.15 起</span></div>
+              <div class="mc-meta" data-i18n="discMeta">圆桌 · 辩到共识</div>
+              <div class="mc-desc" data-i18n="discDesc">先各自盲答，再互相辩论，直到没有异议；如果没有达成共识，会明确告诉你还差哪些意见。</div>
+            </div>
+          </label>
+        </div>
+        <div class="home-foot">
+          <span class="hint" data-i18n="emptyHint">先在「模型」面板填好至少 3 个模型的 API Key，然后在此提问</span>
+          <button class="primary" id="btnSend" disabled data-i18n="send">开始</button>
+        </div>
+      </div>
       <div id="board">
         <div class="round-banner" id="roundBanner" hidden></div>
         <div class="minority" id="minorityBox" hidden></div>
         <div id="columns" class="columns"></div>
         <div id="historyView" class="history" hidden></div>
-        <div class="empty" id="emptyState">
-          <div class="empty-icon">✦</div>
-          <p data-i18n="emptyTitle">提出一个问题，多个模型轮流讨论直到共识</p>
-          <p class="hint" data-i18n="emptyHint">先在「模型」面板填好至少 3 个模型的 API Key，然后在此提问</p>
-        </div>
       </div>
 
       <!-- 面板一：模型（只管模型基础信息：名称 / 请求地址 / Key / 清单） -->
@@ -194,7 +242,7 @@
       </aside>
     </main>
 
-    <footer id="composer">
+    <footer id="composer" hidden>
       <div class="cost" id="costBar" hidden>
         <span id="costText">本场消耗 ¥0.00</span>
         <span class="tokens" id="tokenText">0 tokens</span>
@@ -203,11 +251,10 @@
         <button class="ghost sm" id="btnExportPaste" title="问题 + 各模型最终立场 + 结论，去过程噪音，可直接贴给外部 AI" data-i18n="exportPaste">复制可粘贴版</button>
         <button class="ghost sm" id="btnExportFull" title="board.md 完整记录（含修订轨迹）" data-i18n="exportFull">复制完整记录</button>
       </div>
-      <div class="input-row">
-        <textarea id="question" rows="1" placeholder="输入问题，Enter 发送，Shift+Enter 换行…" data-i18n-ph="askPlaceholder"></textarea>
-        <button class="primary" id="btnSend" disabled data-i18n="send">开始</button>
-        <button class="danger" id="btnStop" hidden data-i18n="stop">停止</button>
+      <div class="stop-row" id="stopRow" hidden>
+        <button class="danger" id="btnStop" data-i18n="stop">停止</button>
       </div>
+    </footer>
     </footer>
   </div>
 </div>
