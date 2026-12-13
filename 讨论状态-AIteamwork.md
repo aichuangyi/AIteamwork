@@ -107,3 +107,15 @@
 - [x] 浏览器实测（Tabbit/Playwright 读计算样式，非截图）：默认 dark `body bg rgb(13,17,23)`；点 ◇ 模型 → `#modelPanel` `display:flex` 宽 460、`#settingsPanel` `display:none`、讨论区 1209→749；点 ⚙ 设置 → 互斥反转；3 个模型时三个「移除」全 `disabled`、`#btnAddModel` 可用；缩放 lg → `body zoom 1.15`、侧栏 250×1.15=287、面板 529、`document.scrollWidth-clientWidth=0`（不溢出）；界面语言 en → `lang="en"`、`◇ Models` / `Settings` / `Appearance & language` / `Save settings` / 模型卡标签 `Name`，切回 zh 全部还原（含动态重建卡片）；亮色 `body bg rgb(255,255,255)`、面板 `rgb(246,248,250)`、文字 `rgb(31,35,40)`，切回 dark 复原；勾「隐藏费用条」→ `#costBar.hidden=true`；勾「启动即折叠侧栏」→ `#app.side-collapsed`、侧栏宽 0，☰ 展开回 250。
 - [x] 文档：§0 增 v1.2 变更行；§8 config 示例补 `theme`/`uiLang`/`zoom`/`sidebarCollapsed`/`hideCost` 并新增「模型数量与模型/设置分层」「拉取模型清单」两段；§9 侧栏改三入口 + 「右侧面板（两个入口）」条目替换旧「设置抽屉」描述。
 - [x] 提交 `860196d`（feat(ui): split settings into Models and Settings panels）已推送 `origin/main`。
+
+### 图标证据 — pi（EA2 亮底）
+- [x] 图标定稿 EA2 亮底：浅紫→浅青圆角亮底 `#F5F3FF→#ECFEFF`（60°）+ 极光环 `#0891B2→#4F46E5→#C026D3`（55°，0/0.5/1）+ 三个同色圆点；几何为「圆环 + 上/左下/右下三点精确落在环中线上」（`STROKE_PCT=0.082`、`DOT_PCT=0.200`、`OUTER_PAD_PCT=0.110`、`PLATE_RAD_PCT=0.225`、`ANGLES=(-90,150,30)`，点内做 `DOT_DARK=0.72` 暗化渐变）。
+- [x] `tools/make_icon.ps1`（ASCII-only，入库）：每个尺寸原生 GDI+ 绘制（Antialias 全开，非降采样）→ `assets/icon-1024.png` 93,256 B、`assets/icon-256.png` 15,904 B；手写经典 BMP/DIB 32bpp 多尺寸 ICO（`biHeight=2h`、BGRA 底在上、1bpp AND mask 全 0）→ `assets/app.ico` **372,526 B / 7 帧**（16 1128B、24 2440B、32 4264B、48 9640B、64 16936B、128 67624B、256 270376B，均 bpp=32）。
+- [x] 资源嵌入：`rsrc.exe -ico assets\app.ico -o rsrc_windows_amd64.syso`（373,122 B，资源组 ID 1；`.syso` 入库，无 rsrc 的机器也能出带图标 exe）；`build.bat` 仅当 rsrc 与 ico 都在时才重生成，否则直接用已入库 `.syso`。
+- [x] 窗口图标：`desktop_windows.go` 新增 `applyAppIcon`（`LoadImageW(hInst, 1, IMAGE_ICON, SM_CXICON/SM_CYSMICON, LR_SHARED)` → `WM_SETICON` 挂 BIG/SMALL 两槽，任一系统调用失败静默），在 `w.Navigate(url)` 之后调用。
+- [x] 界面左上角同几何内联 SVG（22px，5 个 `linearGradient` 与脚本常量一一对应）：`ui/index.html` 用它替换原 `◆`；`ui/style.css` 改 `.side-head .logo{display:inline-flex;width:22px;height:22px}`（父级 `align-items:baseline` 用 `align-self:center` 校正）。
+- [x] 出包：`node --check` OK、`gofmt -l` 空、`go vet` OK、`go build -ldflags "-s -w -H windowsgui"` → `dist\aiteamwork.exe` 与根 `aiteamwork.exe` 均 **7,574,016 B**（较上版 +376,320 ≈ syso 大小）。
+- [x] 客观验证：`ExtractAssociatedIcon(exe)` 取到 32x32、与 `assets/app.ico` 32 帧 **AVG_CHANNEL_DIFF=0.0**、`CENTER=#F1F9FF`（亮底）、`COLORED=236 / OF_OPAQUE=846`（不再是 Go 默认灰）；真机 `WM_GETICON` BIG=32x32 `CENTER=#F1F9FF`、SMALL=16x16 `CENTER=#F0F9FF`。
+- [x] 运行时实测：GET `/` 200 LEN=9845（`LOGO_SVG=True`、`PANELS=True`）、GET `/ui/style.css` 200（`LOGO_RULE=True`）、GET `/api/config` 200、POST `/api/quit` → 进程退出。
+- [x] 文档：§9 增「软件图标（自有…）」条目（EA2 配色 + 两处渲染 + `WM_SETICON` 链路）。
+- [x] 提交 `d5995f0`（feat(icon)）已推送 `origin/main`。
