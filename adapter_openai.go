@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -218,4 +219,57 @@ func messageText(msgs []Message) string {
 		b.WriteString(m.Content)
 	}
 	return b.String()
+}
+
+// listOpenAIModels 拉取 OpenAI 兼容 /models 清单（「模型」面板的「拉取清单」用）。
+// 同一 baseUrl 只差后缀（§7.5）；非 200 时把响应体前若干字符带出来便于排错。
+func listOpenAIModels(ctx context.Context, baseURL, apiKey string) ([]string, error) {
+	url := strings.TrimRight(baseURL, "/") + "/models"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("拉取失败（HTTP %d）：%s", resp.StatusCode, truncateForErr(body, 200))
+	}
+	var out struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("清单解析失败：%v", err)
+	}
+	seen := make(map[string]bool, len(out.Data))
+	list := make([]string, 0, len(out.Data))
+	for _, m := range out.Data {
+		id := strings.TrimSpace(m.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		list = append(list, id)
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("清单为空：该端点未返回 /models 数据")
+	}
+	sort.Strings(list)
+	return list, nil
+}
+
+// truncateForErr 截断响应体用于错误提示（按 rune 截，避免切开中文）。
+func truncateForErr(b []byte, n int) string {
+	s := strings.TrimSpace(string(b))
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }

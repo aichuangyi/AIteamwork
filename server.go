@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -72,7 +73,8 @@ func newMux(port int) *http.ServeMux {
 			Settings Settings    `json:"settings"`
 			Models   []ModelConf `json:"models"`
 			HasKeys  []bool      `json:"hasKeys"`
-		}{cfg.Version, cfg.Settings, cfg.Models, []bool{}}
+			DataDir  string      `json:"dataDir"` // 绿色版根目录（exe 同级），「设置」面板展示用
+		}{cfg.Version, cfg.Settings, cfg.Models, []bool{}, filepath.Dir(configPath())}
 		for _, m := range cfg.Models {
 			_, ok := keysData[m.KeyRef]
 			out.HasKeys = append(out.HasKeys, ok)
@@ -180,6 +182,100 @@ func newMux(port int) *http.ServeMux {
 			"usage": res.Usage,
 		})
 	})
+	// POST /api/models/list：拉取 OpenAI 兼容 /models 清单（「模型」面板「拉取清单」用）
+	// 优先用请求体里的 baseUrl/key（允许先拉清单再保存），缺省回退到该模型已存的配置与 Key。
+	mux.HandleFunc("/api/models/list", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			ID      string `json:"id"`
+			BaseURL string `json:"baseUrl"`
+			Key     string `json:"key"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": "参数解析失败"})
+			return
+		}
+		cfg, err := loadConfig()
+		if err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		baseURL := strings.TrimSpace(body.BaseURL)
+		keyRef := ""
+		found := false
+		for _, m := range cfg.Models {
+			if m.ID == body.ID {
+				if baseURL == "" {
+					baseURL = strings.TrimSpace(m.BaseURL)
+				}
+				keyRef = m.KeyRef
+				found = true
+				break
+			}
+		}
+		key := strings.TrimSpace(body.Key)
+		if key == "" && keyRef != "" {
+			keysMu.RLock()
+			key = keysData[keyRef]
+			keysMu.RUnlock()
+		}
+		if body.ID != "" && !found && baseURL == "" {
+			writeJSON(w, map[string]any{"ok": false, "error": "找不到这个模型（id=" + body.ID + "）"})
+			return
+		}
+		if baseURL == "" {
+			writeJSON(w, map[string]any{"ok": false, "error": "先填请求地址（BaseURL）"})
+			return
+		}
+		if key == "" {
+			writeJSON(w, map[string]any{"ok": false, "error": "先保存 API Key 再拉取清单"})
+			return
+		}
+		ctx, cancel := contextWithTimeout(20 * time.Second)
+		defer cancel()
+		list, err := listOpenAIModels(ctx, baseURL, key)
+		if err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "models": list, "count": len(list)})
+	})
+
+	// POST /api/open-dir：用资源管理器打开配置目录 / 会话目录（绿色版：都在 exe 同级）
+	mux.HandleFunc("/api/open-dir", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Target string `json:"target"` // app | sessions
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		dir := filepath.Dir(configPath())
+		if body.Target == "sessions" {
+			dir = sessionsRootFn()
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error(), "path": dir})
+			return
+		}
+		cmd := exec.Command("explorer", dir)
+		if err := cmd.Start(); err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error(), "path": dir})
+			return
+		}
+		go func() { _ = cmd.Wait() }()
+		writeJSON(w, map[string]any{"ok": true, "path": dir})
+	})
 
 	// POST /api/debate/start：创建会话并启动引擎（relay 接力 / roundtable 圆桌）
 	mux.HandleFunc("/api/debate/start", func(w http.ResponseWriter, r *http.Request) {
@@ -211,8 +307,9 @@ func newMux(port int) *http.ServeMux {
 				ready = append(ready, m)
 			}
 		}
-		if len(ready) < 2 {
-			writeJSON(w, map[string]any{"error": "至少需要 2 个填了 API Key 的模型（当前 " + strconv.Itoa(len(ready)) + " 个）"})
+		// 产品口径（§4）：至少 3 个填了 Key 的模型才开跑（引擎内部保底仍是 2，单测直接用 2 家）
+		if len(ready) < 3 {
+			writeJSON(w, map[string]any{"error": "至少需要 3 个填了 API Key 的模型（当前 " + strconv.Itoa(len(ready)) + " 个）"})
 			return
 		}
 		mode := strings.TrimSpace(body.Mode)

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,7 +8,7 @@
 </head>
 <body>
 <div id="app">
-  <!-- 左侧栏（harness 结构）：品牌 / 新建对话 / 最近会话 / 设置、退出 -->
+  <!-- 左侧栏（harness 结构）：品牌 / 新建对话 / 最近会话 / 模型、设置、退出 -->
   <aside id="sidebar">
     <div class="side-head">
       <span class="logo">◆</span>
@@ -17,19 +17,20 @@
     </div>
 
     <button id="btnNew" class="new-chat" title="新建对话（清空讨论区）">
-      <span class="plus">＋</span><span>新建对话</span>
+      <span class="plus">＋</span><span data-i18n="newChat">新建对话</span>
     </button>
 
     <div class="side-sec">
-      <div class="side-label">最近会话</div>
+      <div class="side-label" data-i18n="recent">最近会话</div>
       <div id="sessionList" class="session-list">
-        <div class="side-empty">暂无会话</div>
+        <div class="side-empty" data-i18n="noSessions">暂无会话</div>
       </div>
     </div>
 
     <div class="side-foot">
-      <button class="side-item" id="btnSettings" title="模型与讨论配置"><span class="ico">⚙</span><span>设置</span></button>
-      <button class="side-item" id="btnQuit" title="退出 AIteamwork（关闭本地服务）"><span class="ico">⏻</span><span>退出</span></button>
+      <button class="side-item" id="btnModels" title="模型：名称 / 请求地址 / API Key / 拉取清单"><span class="ico">◇</span><span data-i18n="models">模型</span></button>
+      <button class="side-item" id="btnSettings" title="设置：外观 / 语言 / 讨论参数"><span class="ico">⚙</span><span data-i18n="settings">设置</span></button>
+      <button class="side-item" id="btnQuit" title="退出 AIteamwork（关闭本地服务）"><span class="ico">⏻</span><span data-i18n="quit">退出</span></button>
     </div>
   </aside>
 
@@ -38,12 +39,12 @@
     <header id="topbar">
       <button class="ghost icon" id="btnSidebar" title="折叠 / 展开侧栏">☰</button>
       <nav class="tabs" id="modeTabs">
-        <button class="tab active" data-mode="relay">接力</button>
-        <button class="tab" data-mode="roundtable">圆桌</button>
+        <button class="tab active" data-mode="relay" data-i18n="relay">接力</button>
+        <button class="tab" data-mode="roundtable" data-i18n="roundtable">圆桌</button>
       </nav>
       <div class="session-title" id="sessionTitle" hidden></div>
       <div class="spacer"></div>
-      <span class="top-hint" id="topHint">先点左下角「设置」填好至少 2 个模型的 API Key</span>
+      <span class="top-hint" id="topHint" data-i18n="topHint">先在「模型」面板填好至少 3 个模型的 API Key</span>
     </header>
 
     <main id="stage">
@@ -54,44 +55,109 @@
         <div id="historyView" class="history" hidden></div>
         <div class="empty" id="emptyState">
           <div class="empty-icon">✦</div>
-          <p>提出一个问题，多个模型轮流讨论直到共识</p>
-          <p class="hint">先点左下角「设置」填好至少 2 个模型的 API Key，然后在此提问</p>
+          <p data-i18n="emptyTitle">提出一个问题，多个模型轮流讨论直到共识</p>
+          <p class="hint" data-i18n="emptyHint">先在「模型」面板填好至少 3 个模型的 API Key，然后在此提问</p>
         </div>
       </div>
 
-      <aside id="settings" class="drawer" hidden>
+      <!-- 面板一：模型（只管模型基础信息：名称 / 请求地址 / Key / 清单） -->
+      <aside id="modelPanel" class="drawer" hidden>
         <div class="drawer-head">
-          <h3>模型配置</h3>
+          <h3 data-i18n="modelsTitle">模型</h3>
+          <button class="ghost" id="btnModelClose">✕</button>
+        </div>
+        <div class="drawer-body">
+          <p class="hint drawer-note" data-i18n="modelsHint">名称 / 请求地址 / API Key 三项必填；至少 3 个、最多 6 个，按顺序发言。拉取清单可免手抄模型名。</p>
+          <div id="modelCards" class="model-cards"></div>
+          <button class="ghost" id="btnAddModel" data-i18n="addModel">＋ 添加模型</button>
+        </div>
+        <div class="drawer-foot">
+          <span class="hint" id="modelSavedHint"></span>
+          <button class="primary" id="btnSaveModels" data-i18n="saveModels">保存模型</button>
+        </div>
+      </aside>
+
+      <!-- 面板二：设置（外观 / 语言 / 讨论参数 / 数据与关于） -->
+      <aside id="settingsPanel" class="drawer" hidden>
+        <div class="drawer-head">
+          <h3 data-i18n="settingsTitle">设置</h3>
           <button class="ghost" id="btnSettingsClose">✕</button>
         </div>
         <div class="drawer-body">
           <div class="drawer-sec">
-            <h4>讨论设置</h4>
+            <h4 data-i18n="secAppearance">外观与语言</h4>
             <div class="field-row">
-              <label>讨论语言
-                <select id="cfgLanguage">
+              <label class="field">
+                <span class="field-lab" data-i18n="labTheme">主题</span>
+                <select id="cfgTheme">
+                  <option value="dark" data-i18n="optDark">深色</option>
+                  <option value="light" data-i18n="optLight">亮色</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-lab" data-i18n="labUILang">界面语言</span>
+                <select id="cfgUILang">
                   <option value="zh">中文</option>
                   <option value="en">English</option>
                 </select>
               </label>
-              <label>单次发言超时（秒）
-                <input type="number" id="cfgTimeout" min="10" max="600" step="10">
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span class="field-lab" data-i18n="labZoom">界面缩放</span>
+                <select id="cfgZoom">
+                  <option value="sm" data-i18n="optZoomSm">小</option>
+                  <option value="md" data-i18n="optZoomMd">标准</option>
+                  <option value="lg" data-i18n="optZoomLg">大</option>
+                </select>
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="cfgSidebarCollapsed"> <span data-i18n="labFoldSidebar">启动即折叠侧栏</span>
               </label>
             </div>
-            <label class="check-row" id="revRow">
-              <input type="checkbox" id="cfgRevision"> 启用第 2 轮修订（前 N-1 位修订自己上一版，末位出结论）
+            <label class="check-row">
+              <input type="checkbox" id="cfgHideCost"> <span data-i18n="labHideCost">隐藏「本场消耗」费用条</span>
             </label>
           </div>
 
           <div class="drawer-sec">
-            <h4>模型列表（2–6 个，按顺序接力发言）</h4>
-            <div id="modelCards" class="model-cards"></div>
-            <button class="ghost" id="btnAddModel">＋ 添加模型</button>
+            <h4 data-i18n="secDiscussion">讨论</h4>
+            <div class="field-row">
+              <label class="field">
+                <span class="field-lab" data-i18n="labTimeout">单次发言超时（秒）</span>
+                <input type="number" id="cfgTimeout" min="10" max="600" step="10">
+              </label>
+              <label class="field">
+                <span class="field-lab" data-i18n="labMaxRounds">最大讨论轮数</span>
+                <input type="number" id="cfgMaxRounds" min="1" max="20" step="1">
+              </label>
+            </div>
+            <label class="field">
+              <span class="field-lab" data-i18n="labLang">模型发言语言</span>
+              <select id="cfgLanguage">
+                <option value="zh">中文</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+            <label class="check-row" id="revRow">
+              <input type="checkbox" id="cfgRevision"> <span data-i18n="labRevision">启用第 2 轮修订（前 N-1 位修订自己上一版，末位出结论）</span>
+            </label>
+          </div>
+
+          <div class="drawer-sec">
+            <h4 data-i18n="secData">数据与关于</h4>
+            <div class="path-row"><code id="dataDirPath">—</code></div>
+            <div class="field-row">
+              <button class="ghost sm" id="btnOpenAppDir" data-i18n="btnOpenAppDir">打开配置目录</button>
+              <button class="ghost sm" id="btnOpenSessionsDir" data-i18n="btnOpenSessionsDir">打开会话目录</button>
+            </div>
+            <p class="hint" data-i18n="dataHint">绿色版：配置、Key、会话全部在 exe 同级目录，不写注册表、不写系统目录。</p>
+            <p class="hint" id="aboutVer">AIteamwork v0.5.0</p>
           </div>
         </div>
         <div class="drawer-foot">
           <span class="hint" id="cfgSavedHint"></span>
-          <button class="primary" id="btnSaveConfig">保存配置</button>
+          <button class="primary" id="btnSaveConfig" data-i18n="saveSettings">保存设置</button>
         </div>
       </aside>
     </main>
@@ -102,13 +168,13 @@
         <span class="tokens" id="tokenText">0 tokens</span>
       </div>
       <div class="export-row" id="exportRow" hidden>
-        <button class="ghost sm" id="btnExportPaste" title="问题 + 各模型最终立场 + 结论，去过程噪音，可直接贴给外部 AI">复制可粘贴版</button>
-        <button class="ghost sm" id="btnExportFull" title="board.md 完整记录（含修订轨迹）">复制完整记录</button>
+        <button class="ghost sm" id="btnExportPaste" title="问题 + 各模型最终立场 + 结论，去过程噪音，可直接贴给外部 AI" data-i18n="exportPaste">复制可粘贴版</button>
+        <button class="ghost sm" id="btnExportFull" title="board.md 完整记录（含修订轨迹）" data-i18n="exportFull">复制完整记录</button>
       </div>
       <div class="input-row">
-        <textarea id="question" rows="1" placeholder="输入问题，Enter 发送，Shift+Enter 换行…"></textarea>
-        <button class="primary" id="btnSend" disabled>开始</button>
-        <button class="danger" id="btnStop" hidden>停止</button>
+        <textarea id="question" rows="1" placeholder="输入问题，Enter 发送，Shift+Enter 换行…" data-i18n-ph="askPlaceholder"></textarea>
+        <button class="primary" id="btnSend" disabled data-i18n="send">开始</button>
+        <button class="danger" id="btnStop" hidden data-i18n="stop">停止</button>
       </div>
     </footer>
   </div>

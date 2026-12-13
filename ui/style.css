@@ -16,6 +16,7 @@
   --warn: #d29922;
   --radius: 10px;
   --mono: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
+  --zoom: 1;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -29,11 +30,12 @@ body {
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   font-size: 14px;
   overflow: hidden;
+  zoom: var(--zoom);
 }
 
 #app {
   display: flex;
-  height: 100vh;
+  height: calc(100vh / var(--zoom));
 }
 
 /* ---------- 左侧栏：品牌 / 新建对话 / 最近会话 / 设置、退出 ---------- */
@@ -487,3 +489,45 @@ button.danger:hover { background: rgba(248,81,73,.12); }
 .minority .minority-row.m-note b,
 .minority .minority-row.m-absent b { color: var(--muted); font-weight: 600; }
 .minority .minority-row.m-absent .minority-verdict { opacity: .8; }
+/* ---------- 亮色主题（设置 → 主题）：只覆盖色板，布局不动 ---------- */
+html[data-theme="light"] {
+  --bg: #ffffff;
+  --bg-2: #f6f8fa;
+  --bg-3: #eef1f5;
+  --bg-4: #e3e8ee;
+  --border: #d6dce3;
+  --border-2: #c2c9d1;
+  --text: #1f2328;
+  --muted: #5c6773;
+  --accent: #0969da;
+  --accent-2: #1a7f37;
+  --danger: #cf222e;
+  --warn: #9a6700;
+}
+html[data-theme="light"] .col-body strong { color: #0b1220; }
+html[data-theme="light"] button.primary { color: #ffffff; }
+html[data-theme="light"] .col-body pre { background: var(--bg-2); }
+html[data-theme="light"] .toast { box-shadow: 0 6px 24px rgba(31, 35, 40, .16); }
+html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #c9d1d9; }
+
+/* ---------- 面板抽屉补充：模型 / 设置 ---------- */
+.drawer-note { line-height: 1.6; margin-bottom: 2px; }
+.drawer-sec + .drawer-sec { border-top: 1px solid var(--border); padding-top: 14px; }
+.path-row { margin-bottom: 8px; }
+.path-row code {
+  display: block;
+  font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+  background: var(--bg-3); border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 9px; overflow-x: auto; white-space: nowrap;
+}
+.side-item.active { background: var(--bg-3); color: var(--text); border-color: var(--border-2); }
+
+/* 模型卡「模型名 + 拉取清单」一行 */
+.mc-row { display: flex; gap: 8px; align-items: flex-start; }
+.mc-row .field { flex: 1 1 auto; }
+.mc-row > button { flex: 0 0 auto; margin-top: 19px; }
+.mc-list { margin: -2px 0 10px; }
+.mc-list select { font-size: 12px; }
+
+/* 「模型」「设置」两个抽屉同宽，互斥显示 */
+#modelPanel, #settingsPanel { flex: 0 0 460px; }

@@ -81,33 +81,164 @@ function renderMarkdown(text) {
   return s;
 }
 
-/* ---------- 配置面板 ---------- */
+/* ---------- 界面偏好：语言 / 主题 / 缩放（落 config.json —— 绿色版跟 exe 同级） ---------- */
 
-const PERSONAS = { proposer: "提案者", reviewer: "审查者", synthesizer: "综合者" };
-const PROVIDERS = ["openai", "anthropic", "gemini"];
+const MIN_MODELS = 3; // 产品层下限（UI 与 /api/debate/start 一致；引擎内部保底仍是 2）
+const MAX_MODELS = 6;
+
+const I18N = {
+  zh: {
+    newChat: "新建对话", recent: "最近会话", noSessions: "暂无会话",
+    models: "模型", settings: "设置", quit: "退出",
+    relay: "接力", roundtable: "圆桌",
+    topHint: "先在「模型」面板填好至少 3 个模型的 API Key",
+    emptyTitle: "提出一个问题，多个模型轮流讨论直到共识",
+    emptyHint: "先在「模型」面板填好至少 3 个模型的 API Key，然后在此提问",
+    modelsTitle: "模型",
+    modelsHint: "名称 / 请求地址 / API Key 三项必填；至少 3 个、最多 6 个，按顺序发言。拉取清单可免手抄模型名。",
+    addModel: "＋ 添加模型", saveModels: "保存模型",
+    settingsTitle: "设置",
+    secAppearance: "外观与语言", secDiscussion: "讨论", secData: "数据与关于",
+    labTheme: "主题", optDark: "深色", optLight: "亮色",
+    labUILang: "界面语言", labZoom: "界面缩放",
+    optZoomSm: "小", optZoomMd: "标准", optZoomLg: "大",
+    labFoldSidebar: "启动即折叠侧栏",
+    labHideCost: "隐藏「本场消耗」费用条",
+    labTimeout: "单次发言超时（秒）", labMaxRounds: "最大讨论轮数",
+    labLang: "模型发言语言",
+    labRevision: "启用第 2 轮修订（前 N-1 位修订自己上一版，末位出结论）",
+    btnOpenAppDir: "打开配置目录", btnOpenSessionsDir: "打开会话目录",
+    dataHint: "绿色版：配置、Key、会话全部在 exe 同级目录，不写注册表、不写系统目录。",
+    saveSettings: "保存设置",
+    exportPaste: "复制可粘贴版", exportFull: "复制完整记录",
+    askPlaceholder: "输入问题，Enter 发送，Shift+Enter 换行…",
+    send: "开始", stop: "停止",
+  },
+  en: {
+    newChat: "New chat", recent: "Recent", noSessions: "No sessions yet",
+    models: "Models", settings: "Settings", quit: "Quit",
+    relay: "Relay", roundtable: "Roundtable",
+    topHint: "Fill API keys for at least 3 models in the Models panel first",
+    emptyTitle: "Ask a question — the models debate until they agree",
+    emptyHint: "Fill API keys for at least 3 models in the Models panel, then ask here",
+    modelsTitle: "Models",
+    modelsHint: "Name / Base URL / API key are required; 3–6 models, speaking in order. Fetch list saves typing model names.",
+    addModel: "+ Add model", saveModels: "Save models",
+    settingsTitle: "Settings",
+    secAppearance: "Appearance & language", secDiscussion: "Discussion", secData: "Data & about",
+    labTheme: "Theme", optDark: "Dark", optLight: "Light",
+    labUILang: "UI language", labZoom: "Zoom",
+    optZoomSm: "Small", optZoomMd: "Default", optZoomLg: "Large",
+    labFoldSidebar: "Start with the sidebar collapsed",
+    labHideCost: "Hide the session cost bar",
+    labTimeout: "Timeout per turn (s)", labMaxRounds: "Max rounds",
+    labLang: "Model reply language",
+    labRevision: "Enable revision pass 2 (first N-1 revise, the last concludes)",
+    btnOpenAppDir: "Open config folder", btnOpenSessionsDir: "Open sessions folder",
+    dataHint: "Portable build: config, keys and sessions live next to the exe — no registry, no system folders.",
+    saveSettings: "Save settings",
+    exportPaste: "Copy summary", exportFull: "Copy full log",
+    askPlaceholder: "Ask anything. Enter to send, Shift+Enter for a new line…",
+    send: "Start", stop: "Stop",
+  },
+};
+
+let UI_LANG = "zh";
+
+function L(zh, en) { return UI_LANG === "en" ? en : zh; }
+
+// 静态文案：data-i18n / data-i18n-ph；切回中文也要能还原，所以中英两份都存着
+function applyLang(lang) {
+  UI_LANG = lang === "en" ? "en" : "zh";
+  const dict = I18N[UI_LANG];
+  document.documentElement.lang = UI_LANG === "en" ? "en" : "zh-CN";
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    const t = dict[el.dataset.i18n] || I18N.zh[el.dataset.i18n];
+    if (t) el.textContent = t;
+  });
+  document.querySelectorAll("[data-i18n-ph]").forEach((el) => {
+    const t = dict[el.dataset.i18nPh] || I18N.zh[el.dataset.i18nPh];
+    if (t) el.placeholder = t;
+  });
+}
+
+const ZOOM_LEVELS = { sm: 0.9, md: 1, lg: 1.15 };
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+}
+
+// 用 body zoom + #app 高度补偿，避免 100vh 在缩放后溢出
+function applyZoom(zoom) {
+  document.documentElement.style.setProperty("--zoom", String(ZOOM_LEVELS[zoom] || 1));
+}
+
+function applySidebarCollapsed(flag) {
+  $("app").classList.toggle("side-collapsed", !!flag);
+}
+
+function applyPrefs() {
+  const s = (state.config && state.config.settings) || {};
+  applyTheme(s.theme);
+  applyZoom(s.zoom);
+  applyLang(s.uiLang);
+  applySidebarCollapsed(s.sidebarCollapsed);
+}
+
+// 「模型」「设置」是两个独立抽屉，同一时刻只开一个
+function showPanel(id) {
+  ["modelPanel", "settingsPanel"].forEach((p) => { $(p).hidden = p !== id; });
+  $("btnModels").classList.toggle("active", id === "modelPanel");
+  $("btnSettings").classList.toggle("active", id === "settingsPanel");
+}
+
+async function openDir(target) {
+  try {
+    const r = await api("/api/open-dir", { method: "POST", body: JSON.stringify({ target }) });
+    if (!r.ok) toast(L("打开目录失败：", "Cannot open folder: ") + (r.error || ""), true);
+  } catch (err) {
+    toast(L("打开目录失败：", "Cannot open folder: ") + err.message, true);
+  }
+}
 
 function loadConfig() {
   return api("/api/config").then((cfg) => {
     state.config = cfg;
+    applyPrefs();      // 先落外观/语言（含 data-i18n 静态文案），再画两个面板
+    renderModels();
     renderSettings();
   });
 }
 
-function renderSettings() {
-  const cfg = state.config;
-  $("cfgLanguage").value = cfg.settings.language || "zh";
-  $("cfgTimeout").value = cfg.settings.timeoutSec || 120;
-  $("cfgRevision").checked = !!cfg.settings.enableRevision;
+/* ---------- 「模型」面板：只管模型基础信息（名称 / 请求地址 / API Key / 清单） ---------- */
 
+const PERSONAS = { proposer: "提案者", reviewer: "审查者", synthesizer: "综合者", member: "成员" };
+const PERSONA_EN = { proposer: "Proposer", reviewer: "Reviewer", synthesizer: "Synthesizer", member: "Member" };
+const PROVIDERS = ["openai", "anthropic", "gemini"];
+
+function renderModels() {
+  const cfg = state.config;
+  if (!cfg) return;
   const box = $("modelCards");
   box.innerHTML = "";
-  cfg.models.forEach((m, idx) => {
-    box.appendChild(buildModelCard(m, idx, cfg.hasKeys[idx] ?? false));
+  (cfg.models || []).forEach((m, idx) => {
+    box.appendChild(buildModelCard(m, idx, (cfg.hasKeys || [])[idx] === true));
   });
-  // 顶栏提示只在「Key 不够 2 个」时出现（能开跑就收起，省一行噪声）
-  const readyKeys = (cfg.hasKeys || []).filter(Boolean).length;
-  const hint = $("topHint");
-  if (hint) hint.hidden = readyKeys >= 2;
+  $("btnAddModel").disabled = cfg_modelCount() >= MAX_MODELS;
+  $("modelSavedHint").textContent = "";
+}
+
+function personaSelect(val, onChange) {
+  const s = document.createElement("select");
+  for (const id of Object.keys(PERSONAS)) {
+    const o = document.createElement("option");
+    o.value = id;
+    o.textContent = L(PERSONAS[id], PERSONA_EN[id] || id);
+    if (id === val) o.selected = true;
+    s.appendChild(o);
+  }
+  s.addEventListener("change", () => onChange(s.value));
+  return s;
 }
 
 function buildModelCard(m, idx, hasKey) {
@@ -119,55 +250,88 @@ function buildModelCard(m, idx, hasKey) {
   head.className = "mc-head";
   const idxEl = document.createElement("span");
   idxEl.className = "mc-idx";
-  idxEl.textContent = `#${idx + 1} ${PERSONAS[m.persona] || "成员"}`;
+  idxEl.textContent = `#${idx + 1} ${m.name || L("未命名", "Unnamed")}`;
   const keyBadge = document.createElement("span");
   keyBadge.className = "badge";
-  keyBadge.textContent = hasKey ? "Key 已配" : "Key 未配";
+  keyBadge.textContent = hasKey ? L("Key 已配", "Key set") : L("Key 未配", "No key");
   keyBadge.classList.toggle("ok", hasKey);
   const delBtn = document.createElement("button");
   delBtn.className = "ghost sm";
-  delBtn.textContent = "移除";
-  delBtn.disabled = cfg_modelCount() <= 2;
+  delBtn.textContent = L("移除", "Remove");
+  delBtn.disabled = cfg_modelCount() <= MIN_MODELS;   // 产品层下限 3 个
+  delBtn.title = delBtn.disabled ? L("至少保留 3 个模型", "Keep at least 3 models") : "";
   delBtn.addEventListener("click", () => {
-    if (cfg_modelCount() <= 2) return;
+    if (cfg_modelCount() <= MIN_MODELS) return;
     state.config.models.splice(idx, 1);
-    renderSettings();
+    if (Array.isArray(state.config.hasKeys)) state.config.hasKeys.splice(idx, 1);
+    renderModels();
   });
   head.append(idxEl, keyBadge, delBtn);
   card.appendChild(head);
 
-  card.appendChild(field("名称", textInput(m.name, (v) => m.name = v)));
+  card.appendChild(field(L("名称", "Name"), textInput(m.name, (v) => {
+    m.name = v;
+    idxEl.textContent = `#${idx + 1} ${v || L("未命名", "Unnamed")}`;
+  })));
 
   const row1 = document.createElement("div");
   row1.className = "field-row";
   row1.append(
     field("Provider", selectInput(m.provider, PROVIDERS, (v) => m.provider = v)),
-    field("人设", selectInput(m.persona, Object.keys(PERSONAS), (v) => m.persona = v)),
+    field(L("人设", "Persona"), personaSelect(m.persona, (v) => m.persona = v)),
   );
   card.appendChild(row1);
 
-  card.appendChild(field("BaseURL", textInput(m.baseUrl, (v) => m.baseUrl = v)));
-  card.appendChild(field("模型", textInput(m.model, (v) => m.model = v)));
+  card.appendChild(field(L("请求地址（BaseURL）", "Base URL"), textInput(m.baseUrl, (v) => m.baseUrl = v)));
+
+  // 模型名 + 拉取清单（GET {baseUrl}/models，免手抄）
+  const modelInput = document.createElement("input");
+  modelInput.type = "text";
+  modelInput.value = m.model || "";
+  modelInput.placeholder = "deepseek-chat";
+  modelInput.addEventListener("input", () => { m.model = modelInput.value; });
+  const listBtn = document.createElement("button");
+  listBtn.className = "ghost sm";
+  listBtn.textContent = L("拉取清单", "Fetch list");
+  listBtn.title = L("按请求地址拉取该端点支持的模型名", "List models available on this endpoint");
+  const listBox = document.createElement("div");
+  listBox.className = "mc-list";
+  const mcRow = document.createElement("div");
+  mcRow.className = "mc-row";
+  mcRow.append(field(L("模型名", "Model name"), modelInput), listBtn);
+  card.append(mcRow, listBox);
 
   const row2 = document.createElement("div");
   row2.className = "field-row";
   row2.append(
-    field("输入价(元/百万)", numInput(m.priceIn, (v) => m.priceIn = v)),
-    field("输出价(元/百万)", numInput(m.priceOut, (v) => m.priceOut = v)),
+    field(L("输入价(元/百万)", "Input ¥/1M"), numInput(m.priceIn, (v) => m.priceIn = v)),
+    field(L("输出价(元/百万)", "Output ¥/1M"), numInput(m.priceOut, (v) => m.priceOut = v)),
   );
   card.appendChild(row2);
 
-  const keyRow = document.createElement("div");
-  keyRow.className = "key-row";
+  // 先建 Key 行：拉取清单要读这个输入框（允许先填 key 再保存）
+  const key = buildKeyRow(m, idx, hasKey, keyBadge);
+  card.appendChild(key.row);
+  attachListFetch(listBtn, m, idx, modelInput, listBox, key.keyInput);
+  return card;
+}
+
+// Key 行：输入框 / 保存 Key / 测试连通（明文只在保存那一刻过网，永不回读）
+function buildKeyRow(m, idx, hasKey, keyBadge) {
+  const row = document.createElement("div");
+  row.className = "key-row";
   const keyInput = document.createElement("input");
   keyInput.type = "password";
-  keyInput.placeholder = hasKey ? `已保存（${m.keyRef}），留空则不修改` : `填入 ${m.keyRef} 的 API Key`;
+  keyInput.placeholder = hasKey
+    ? L(`已保存（${m.keyRef}），留空则不修改`, `Saved (${m.keyRef}) — leave blank to keep`)
+    : L(`填入 ${m.keyRef} 的 API Key`, `API key for ${m.keyRef}`);
+
   const saveKeyBtn = document.createElement("button");
   saveKeyBtn.className = "ghost sm";
-  saveKeyBtn.textContent = "保存 Key";
+  saveKeyBtn.textContent = L("保存 Key", "Save key");
   saveKeyBtn.addEventListener("click", async () => {
     const key = keyInput.value.trim();
-    if (!key) { toast("Key 不能为空", true); return; }
+    if (!key) { toast(L("Key 不能为空", "API key required"), true); return; }
     saveKeyBtn.disabled = true;
     try {
       const r = await api("/api/keys", {
@@ -175,40 +339,96 @@ function buildModelCard(m, idx, hasKey) {
         body: JSON.stringify({ keyRef: m.keyRef, key }),
       });
       keyInput.value = "";
-      keyBadge.textContent = "Key 已配";
+      keyBadge.textContent = L("Key 已配", "Key set");
       keyBadge.classList.add("ok");
+      if (!Array.isArray(state.config.hasKeys)) state.config.hasKeys = [];
       state.config.hasKeys[idx] = true;
-      toast(`Key 已保存（${r.masked}）`);
+      toast(L(`Key 已保存（${r.masked}）`, `Key saved (${r.masked})`));
     } catch (err) {
-      toast("Key 保存失败：" + err.message, true);
+      toast(L("Key 保存失败：", "Cannot save key: ") + err.message, true);
     } finally {
       saveKeyBtn.disabled = false;
     }
   });
+
   const testBtn = document.createElement("button");
   testBtn.className = "ghost sm";
-  testBtn.textContent = "测试连通";
+  testBtn.textContent = L("测试连通", "Test");
   testBtn.addEventListener("click", async () => {
-    if (!state.config.hasKeys[idx]) { toast("先保存 Key 再测试", true); return; }
+    if (!(state.config.hasKeys || [])[idx]) {
+      toast(L("先保存 Key 再测试", "Save the key first"), true);
+      return;
+    }
     testBtn.disabled = true;
-    testBtn.textContent = "测试中…";
+    testBtn.textContent = L("测试中…", "Testing…");
     try {
       const r = await api("/api/models/test", {
         method: "POST",
         body: JSON.stringify({ id: m.id }),
       });
-      toast(r.ok ? `连通正常：${r.reply}（${r.ms}ms，${r.usage.totalTokens} tokens）`
-                : `连通失败：${r.error}`, !r.ok);
+      if (r.ok) {
+        toast(L(`连通正常：${r.reply}（${r.ms}ms，${r.usage.totalTokens} tokens）`,
+                `OK: ${r.reply} (${r.ms}ms, ${r.usage.totalTokens} tokens)`));
+      } else {
+        toast(L("连通失败：", "Connection failed: ") + r.error, true);
+      }
     } catch (err) {
-      toast("测试失败：" + err.message, true);
+      toast(L("测试失败：", "Test failed: ") + err.message, true);
     } finally {
       testBtn.disabled = false;
-      testBtn.textContent = "测试连通";
+      testBtn.textContent = L("测试连通", "Test");
     }
   });
-  keyRow.append(keyInput, saveKeyBtn, testBtn);
-  card.appendChild(keyRow);
-  return card;
+
+  row.append(keyInput, saveKeyBtn, testBtn);
+  return { row, keyInput };
+}
+
+// 拉取清单：GET {baseUrl}/models → 下拉选模型名（允许用未保存的 baseUrl / 刚输入的 key）
+function attachListFetch(listBtn, m, idx, modelInput, listBox, keyInput) {
+  listBtn.addEventListener("click", async () => {
+    const typedKey = keyInput.value.trim();
+    if (!(state.config.hasKeys || [])[idx] && !typedKey) {
+      toast(L("先填并保存 API Key 再拉取清单", "Save the API key before listing models"), true);
+      return;
+    }
+    listBtn.disabled = true;
+    listBtn.textContent = L("拉取中…", "Fetching…");
+    try {
+      const r = await api("/api/models/list", {
+        method: "POST",
+        body: JSON.stringify({ id: m.id, baseUrl: m.baseUrl, key: typedKey }),
+      });
+      if (!r.ok) { toast(L("拉取失败：", "Fetch failed: ") + (r.error || ""), true); return; }
+      const names = r.models || [];
+      if (!names.length) { toast(L("清单为空", "Empty list"), true); return; }
+      toast(L(`已拉取 ${r.count} 个模型`, `Fetched ${r.count} models`));
+      listBox.innerHTML = "";
+      const sel = document.createElement("select");
+      const ph = document.createElement("option");
+      ph.value = "";
+      ph.textContent = L(`选择一个模型（共 ${names.length} 个）`, `Pick a model (${names.length})`);
+      sel.appendChild(ph);
+      for (const n of names) {
+        const o = document.createElement("option");
+        o.value = n;
+        o.textContent = n;
+        if (n === m.model) o.selected = true;
+        sel.appendChild(o);
+      }
+      sel.addEventListener("change", () => {
+        if (!sel.value) return;
+        m.model = sel.value;
+        modelInput.value = sel.value;
+      });
+      listBox.appendChild(sel);
+    } catch (err) {
+      toast(L("拉取失败：", "Fetch failed: ") + err.message, true);
+    } finally {
+      listBtn.disabled = false;
+      listBtn.textContent = L("拉取清单", "Fetch list");
+    }
+  });
 }
 
 function cfg_modelCount() { return state.config.models.length; }
@@ -249,26 +469,84 @@ function selectInput(val, options, onChange) {
   return s;
 }
 
-async function saveConfig() {
+/* ---------- 「设置」面板：外观 / 语言 / 讨论参数 / 数据与关于 ---------- */
+
+function renderSettings() {
   const cfg = state.config;
-  cfg.settings.language = $("cfgLanguage").value;
-  cfg.settings.timeoutSec = parseInt($("cfgTimeout").value, 10) || 120;
-  cfg.settings.enableRevision = $("cfgRevision").checked;
+  if (!cfg) return;
+  const s = cfg.settings || {};
+  $("cfgTheme").value = s.theme === "light" ? "light" : "dark";
+  $("cfgUILang").value = s.uiLang === "en" ? "en" : "zh";
+  $("cfgZoom").value = s.zoom || "md";
+  $("cfgSidebarCollapsed").checked = !!s.sidebarCollapsed;
+  $("cfgHideCost").checked = !!s.hideCost;
+  $("cfgTimeout").value = s.timeoutSec || 120;
+  $("cfgMaxRounds").value = s.maxRounds || 6;
+  $("cfgLanguage").value = s.language || "zh";
+  $("cfgRevision").checked = !!s.enableRevision;
+  $("revRow").hidden = state.mode === "roundtable"; // 圆桌轮次由引擎调度，第 2 轮修订不适用
+  $("dataDirPath").textContent = cfg.dataDir || "—";
+  $("aboutVer").textContent = "AIteamwork v" + (window.AITEAMWORK_VERSION || "");
+  $("cfgSavedHint").textContent = "";
+  // 顶栏提示只在「可用 Key 不够 3 个」时出现（能开跑就收起，省一行噪声）
+  const readyKeys = (cfg.hasKeys || []).filter(Boolean).length;
+  const hint = $("topHint");
+  if (hint) hint.hidden = readyKeys >= MIN_MODELS;
+}
+
+// 「设置」面板 → state.config.settings（「保存设置」与开跑前都会先调一次）
+function syncSettingsFromUI() {
+  const cfg = state.config;
+  cfg.settings = cfg.settings || {};
+  const s = cfg.settings;
+  s.theme = $("cfgTheme").value === "light" ? "light" : "dark";
+  s.uiLang = $("cfgUILang").value === "en" ? "en" : "zh";
+  s.zoom = $("cfgZoom").value || "md";
+  s.sidebarCollapsed = $("cfgSidebarCollapsed").checked;
+  s.hideCost = $("cfgHideCost").checked;
+  s.timeoutSec = parseInt($("cfgTimeout").value, 10) || 120;
+  s.maxRounds = parseInt($("cfgMaxRounds").value, 10) || 6;
+  s.language = $("cfgLanguage").value || "zh";
+  s.enableRevision = $("cfgRevision").checked;
+  return s;
+}
+
+async function persistConfig(hintEl, okMsg) {
+  syncSettingsFromUI();
   try {
-    await api("/api/config", { method: "POST", body: JSON.stringify(cfg) });
-    $("cfgSavedHint").textContent = "已保存 " + new Date().toLocaleTimeString();
-    toast("配置已保存");
+    await api("/api/config", { method: "POST", body: JSON.stringify(state.config) });
+    if (hintEl) hintEl.textContent = L("已保存 ", "Saved ") + new Date().toLocaleTimeString();
+    toast(okMsg);
+    return true;
   } catch (err) {
-    toast("保存失败：" + err.message, true);
+    toast(L("保存失败：", "Save failed: ") + err.message, true);
+    return false;
   }
 }
 
+async function saveModels() {
+  if (cfg_modelCount() < MIN_MODELS) {
+    toast(L("至少要 3 个模型", "At least 3 models required"), true);
+    return;
+  }
+  if (cfg_modelCount() > MAX_MODELS) {
+    toast(L("最多 6 个模型", "At most 6 models"), true);
+    return;
+  }
+  await persistConfig($("modelSavedHint"), L("模型已保存", "Models saved"));
+}
+
+function saveConfig() {
+  return persistConfig($("cfgSavedHint"), L("设置已保存", "Settings saved"));
+}
+
 function addModel() {
-  if (state.config.models.length >= 6) { toast("最多 6 个模型", true); return; }
-  const n = state.config.models.length + 1;
+  if (!state.config) return;
+  if (cfg_modelCount() >= MAX_MODELS) { toast(L("最多 6 个模型", "At most 6 models"), true); return; }
+  const n = cfg_modelCount() + 1;
   state.config.models.push({
     id: `model-${n}-${Date.now().toString(36)}`,
-    name: `模型${n}`,
+    name: L(`模型${n}`, `Model ${n}`),
     provider: "openai",
     baseUrl: "https://api.deepseek.com/v1",
     model: "deepseek-chat",
@@ -277,8 +555,8 @@ function addModel() {
     temp: 0.7,
     priceIn: 2, priceOut: 8,
   });
-  state.config.hasKeys.push(false);
-  renderSettings();
+  if (Array.isArray(state.config.hasKeys)) state.config.hasKeys.push(false);
+  renderModels();
 }
 
 /* ---------- 接力运行：SSE 三栏渲染 ---------- */
@@ -288,13 +566,10 @@ async function startDebate() {
   if (!question) return;
   if (state.running) return;
 
-  // 本地先保存配置，保证服务端用的是最新设置
-  const cfg = state.config;
-  cfg.settings.language = $("cfgLanguage").value;
-  cfg.settings.timeoutSec = parseInt($("cfgTimeout").value, 10) || 120;
-  cfg.settings.enableRevision = $("cfgRevision").checked;
+  // 本地先保存配置，保证服务端用的是最新设置（设置面板当前值 → config.json）
+  syncSettingsFromUI();
   try {
-    await api("/api/config", { method: "POST", body: JSON.stringify(cfg) });
+    await api("/api/config", { method: "POST", body: JSON.stringify(state.config) });
   } catch (err) {
     toast("配置保存失败：" + err.message, true);
     return;
@@ -306,6 +581,7 @@ async function startDebate() {
       method: "POST",
       body: JSON.stringify({ question, mode: state.mode }),
     });
+    if (r.error) throw new Error(r.error); // 门槛不满足（<3 个 Key）时给出后端原话
     resetBoard();
     state.viewing = null;          // 新一轮讨论退出「只读回看」
     setSessionTitle(question);
@@ -634,7 +910,9 @@ function updateCost() {
 
     }
   }
-  $("costBar").hidden = prompt + completion === 0;
+  // 「设置 → 隐藏费用条」时整条收起（token 数一起藏，避免半截信息）
+  const hideCost = !!(state.config && state.config.settings && state.config.settings.hideCost);
+  $("costBar").hidden = hideCost || prompt + completion === 0;
   $("tokenText").textContent = `${prompt + completion} tokens（入 ${prompt} / 出 ${completion}）`;
   $("costText").textContent = `本场消耗 ¥${cost.toFixed(4)}`;
 }
@@ -849,10 +1127,35 @@ function bindUI() {
     const item = e.target.closest(".session-item");
     if (item && item.dataset.sid) openSession(item.dataset.sid);
   });
-  $("btnSettings").addEventListener("click", () => { $("settings").hidden = false; });
-  $("btnSettingsClose").addEventListener("click", () => { $("settings").hidden = true; });
+  // 两个入口两个面板：「模型」只管模型基础信息，「设置」管外观/语言/讨论参数
+  $("btnModels").addEventListener("click", () => { showPanel("modelPanel"); renderModels(); });
+  $("btnModelClose").addEventListener("click", () => showPanel(null));
+  $("btnSaveModels").addEventListener("click", saveModels);
+  $("btnSettings").addEventListener("click", () => { showPanel("settingsPanel"); renderSettings(); });
+  $("btnSettingsClose").addEventListener("click", () => showPanel(null));
   $("btnSaveConfig").addEventListener("click", saveConfig);
   $("btnAddModel").addEventListener("click", addModel);
+  $("btnOpenAppDir").addEventListener("click", () => openDir("app"));
+  $("btnOpenSessionsDir").addEventListener("click", () => openDir("sessions"));
+  // 外观与语言即时生效（「保存设置」只决定是否写进 config.json）
+  $("cfgTheme").addEventListener("change", () => applyTheme($("cfgTheme").value));
+  $("cfgZoom").addEventListener("change", () => applyZoom($("cfgZoom").value));
+  $("cfgSidebarCollapsed").addEventListener("change", () => {
+    applySidebarCollapsed($("cfgSidebarCollapsed").checked);
+  });
+  $("cfgHideCost").addEventListener("change", () => {
+    if (state.config && state.config.settings) {
+      state.config.settings.hideCost = $("cfgHideCost").checked;
+    }
+    updateCost();
+  });
+  $("cfgUILang").addEventListener("change", () => {
+    const lang = $("cfgUILang").value;
+    if (state.config && state.config.settings) state.config.settings.uiLang = lang;
+    applyLang(lang);
+    renderModels();   // 卡片里的标签是动态文案，需按新语言重建
+    renderSettings();
+  });
   $("btnExportPaste").addEventListener("click", () => exportSession("paste"));
   $("btnExportFull").addEventListener("click", () => exportSession("full"));
 

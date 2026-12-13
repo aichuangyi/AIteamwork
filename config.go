@@ -22,9 +22,17 @@ type Settings struct {
 	ContextStrategy  string `json:"contextStrategy"`  // 暂不生效（M1 接力恒 full）
 	HistoryTurns     int    `json:"historyTurns"`     // 暂不生效
 	IncludeReasoning bool   `json:"includeReasoning"` // 暂不生效
-	Language         string `json:"language"`
+	Language         string `json:"language"`         // 模型发言语言：zh | en（进提示词）
 	TimeoutSec       int    `json:"timeoutSec"`
 	Retries          int    `json:"retries"` // 暂不生效
+
+	// ---- 界面偏好（§9）：只影响展示层，引擎从不读取 ----
+	// 全部落在 exe 同目录 config.json（绿色版：不写注册表、不写系统目录）。
+	Theme            string `json:"theme"`            // dark | light
+	UILang           string `json:"uiLang"`           // zh | en，界面语言；独立于 Language（后者是模型发言语言）
+	Zoom             string `json:"zoom"`             // sm | md | lg，界面缩放
+	SidebarCollapsed bool   `json:"sidebarCollapsed"` // 启动即折叠左侧栏
+	HideCost         bool   `json:"hideCost"`         // 隐藏输入区「本场消耗」费用条（默认显示）
 }
 
 // ModelConf 是 config.json 里的一项（不含明文 key）。
@@ -63,6 +71,8 @@ func defaultConfig() *AppConfig {
 			TurnOrder: "serial", ContextStrategy: "full", HistoryTurns: 0,
 			IncludeReasoning: false, Language: "zh",
 			TimeoutSec: 120, Retries: 2,
+			Theme: "dark", UILang: "zh", Zoom: "md",
+			SidebarCollapsed: false, HideCost: false,
 		},
 		Models: []ModelConf{
 			{ID: "model-1", Name: "提案者", Provider: "openai",
@@ -104,6 +114,16 @@ func loadConfig() (*AppConfig, error) {
 	}
 	if cfg.Version == 0 {
 		cfg.Version = 1
+	}
+	// 老配置缺界面偏好字段时按默认值兜底（向后兼容；不覆盖用户已选项）。
+	if cfg.Settings.Theme == "" {
+		cfg.Settings.Theme = "dark"
+	}
+	if cfg.Settings.UILang == "" {
+		cfg.Settings.UILang = "zh"
+	}
+	if cfg.Settings.Zoom == "" {
+		cfg.Settings.Zoom = "md"
 	}
 	return &cfg, nil
 }
