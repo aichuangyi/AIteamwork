@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 // subscribe 断线续传：订阅后应按 seq 补发 since 之后的积压事件。
 func TestSubscribeReplaysBacklog(t *testing.T) {
@@ -56,5 +61,114 @@ func TestHubSeqUniqueAfterTrim(t *testing.T) {
 	}
 	if h.log[0].Seq != 6 || h.log[len(h.log)-1].Seq != 2005 {
 		t.Fatalf("裁剪后首尾 seq 错误：%d..%d", h.log[0].Seq, h.log[len(h.log)-1].Seq)
+	}
+}
+
+// B1：mergeMeta 只覆盖 patch 的字段，question/mode/models/total/startedAt 不被抹掉。
+func TestMergeMetaPreservesExistingFields(t *testing.T) {
+	dir := t.TempDir()
+	writeMeta(dir, map[string]any{
+		"id": "s1", "question": "如何评估推理能力", "mode": "relay",
+		"models":    []string{"a", "b"},
+		"total":     map[string]any{"totalTokens": 10},
+		"startedAt": "2026-01-01T00:00:00+08:00",
+	})
+	mergeMeta(dir, map[string]any{"status": "done", "finishedAt": "2026-01-01T01:00:00+08:00"})
+
+	data, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("meta.json 不是单一合法 JSON：%v", err)
+	}
+	if m["question"] != "如何评估推理能力" || m["mode"] != "relay" || m["id"] != "s1" {
+		t.Fatalf("B1：mergeMeta 抹掉了已有字段: %v", m)
+	}
+	if m["startedAt"] != "2026-01-01T00:00:00+08:00" {
+		t.Fatalf("startedAt 被抹掉: %v", m["startedAt"])
+	}
+	if m["status"] != "done" || m["finishedAt"] != "2026-01-01T01:00:00+08:00" {
+		t.Fatalf("patch 未生效: %v", m)
+	}
+	total, _ := m["total"].(map[string]any)
+	if total == nil || total["totalTokens"] != float64(10) {
+		t.Fatalf("total 被抹掉: %v", m["total"])
+	}
+}
+
+// B1：accumulateUsage 走 mergeMeta，累加 usage 的同时保留其它字段。
+func TestAccumulateUsagePreservesMetaFields(t *testing.T) {
+	dir := t.TempDir()
+	writeMeta(dir, map[string]any{"id": "s1", "question": "问题X", "mode": "relay", "startedAt": "t0"})
+
+	accumulateUsage(dir, "a", Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15})
+	accumulateUsage(dir, "a", Usage{PromptTokens: 1, CompletionTokens: 2, TotalTokens: 3})
+
+	m := readMeta(dir)
+	if m["question"] != "问题X" || m["mode"] != "relay" || m["id"] != "s1" || m["startedAt"] != "t0" {
+		t.Fatalf("B1：accumulateUsage 抹掉了已有字段: %v", m)
+	}
+	models, _ := m["models"].(map[string]any)
+	ma, _ := models["a"].(map[string]any)
+	if ma == nil || ma["totalTokens"] != float64(18) {
+		t.Fatalf("模型 a 的 usage 未累加: %v", m["models"])
+	}
+	total, _ := m["total"].(map[string]any)
+	if total == nil || total["totalTokens"] != float64(18) {
+		t.Fatalf("total 未累加: %v", m["total"])
+	}
+}
+
+// B2：startRelay 在目录创建失败时必须释放 relaySlot，否则一次失败永久锁死。
+func TestStartRelayReleasesSlotOnSetupFailure(t *testing.T) {
+	// 注入失败路径：返回的 dir 父级是一个已存在的文件，MkdirAll 必失败
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig := newSessionDirFn
+	newSessionDirFn = func() string { return filepath.Join(blocker, "session") }
+	defer func() { newSessionDirFn = orig }()
+
+	cfg := defaultConfig()
+	s, err := startRelay(cfg, []ModelConfig{{ID: "a"}, {ID: "b"}}, "测试问题")
+	if err == nil {
+		t.Fatal("期望启动失败，实际成功")
+	}
+	if s != nil {
+		t.Fatal("失败时应返回 nil session")
+	}
+	// 闸位必须已释放：通道应为空。用非阻塞发送验证——
+	// 空通道（已释放）发送成功，随即取回清理；泄漏（通道仍满）发送失败。
+	select {
+	case relaySlot <- struct{}{}:
+		<-relaySlot // 清理：归还验证用令牌
+	default:
+		t.Fatal("B2：启动失败后 relaySlot 未释放，后续会话将被永久锁死")
+	}
+}
+
+// B3：resetLog 清空事件积压但不清零 seq（断线续传锚点不退化）。
+func TestHubResetLogKeepsSeq(t *testing.T) {
+	h := &hub{clients: map[*hubClient]struct{}{}}
+	h.publish("delta", map[string]any{"i": 1})
+	h.publish("delta", map[string]any{"i": 2})
+
+	h.resetLog()
+	if len(h.log) != 0 {
+		t.Fatalf("resetLog 后 log 应为空，实际 %d 条", len(h.log))
+	}
+
+	e := h.publish("delta", map[string]any{"i": 3})
+	if e.Seq != 3 {
+		t.Fatalf("resetLog 不应清零 seq，期望 3，实际 %d", e.Seq)
+	}
+	ch, unsub := h.subscribe(0)
+	got := <-ch
+	unsub()
+	if got.Seq != 3 {
+		t.Fatalf("补发应只有新会话事件，实际补发 seq=%d", got.Seq)
 	}
 }

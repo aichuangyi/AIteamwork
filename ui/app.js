@@ -12,6 +12,7 @@ const state = {
   es: null,            // EventSource
   sessionId: null,
   lastSeq: 0,
+  reconnects: 0, // 重连限流计数：收到新消息才清零（B4）
   columns: {},         // speakerID -> {root, nameEl, stateEl, reasonEl, bodyEl, done}
   usage: {},           // speakerID -> {prompt, completion}
   prices: {},          // speakerID -> {priceIn, priceOut}
@@ -326,7 +327,6 @@ async function stopDebate() {
 function openStream() {
   const es = new EventSource(`/api/stream?sid=${encodeURIComponent(state.sessionId)}&since=${state.lastSeq}`);
   state.es = es;
-  state.reconnects = 0;
   es.onmessage = (ev) => {
     let e;
     try { e = JSON.parse(ev.data); } catch { return; }

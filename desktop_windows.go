@@ -65,7 +65,22 @@ func runDesktop(url string) bool {
 	defer w.Destroy()
 
 	w.Navigate(url)
+
+	// B6：窗口模式下页面「退出」按钮（POST /api/quit → quitRequested）此前无人监听，
+	// 按钮无效。这里挂监听：收到信号后切回窗口线程终止消息循环（Terminate 内部是
+	// PostQuitMessage，只在调用线程生效，必须经 Dispatch 回到窗口线程），
+	// Run() 返回后主流程照常干净退出，与用户点 X 关窗等价。
+	quitWatch := make(chan struct{})
+	go func() {
+		select {
+		case <-quitRequested:
+			w.Dispatch(func() { w.Terminate() })
+		case <-quitWatch:
+		}
+	}()
+
 	w.Run()
+	close(quitWatch) // 正常关窗路径：消息循环已退出，通知监听 goroutine 收工
 	return true
 }
 

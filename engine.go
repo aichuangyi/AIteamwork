@@ -75,6 +75,14 @@ func (h *hub) subscribe(since int) (<-chan Event, func()) {
 	}
 }
 
+// resetLog 清空事件积压（新会话开始时调用，B3：避免上一场事件被新会话重放）。
+// seq 不清零：单调计数器跨会话保持，断线续传锚点不退化。
+func (h *hub) resetLog() {
+	h.mu.Lock()
+	h.log = nil
+	h.mu.Unlock()
+}
+
 // Session 一场讨论（同一时刻只跑一场，§14）。
 type Session struct {
 	ID        string
@@ -115,6 +123,9 @@ func removeSession(sid string) {
 // 拿不到即拒绝新会话，避免两场共用 globalHub 导致事件串味。
 var relaySlot = make(chan struct{}, 1)
 
+// newSessionDirFn 可替换（测试注入目录创建失败路径用，B2 回归测试）。
+var newSessionDirFn = newSessionDir
+
 // startRelay 创建会话并异步跑接力流程（§3.1）。
 func startRelay(cfg *AppConfig, models []ModelConfig, question string) (*Session, error) {
 	if len(models) < 2 {
@@ -125,7 +136,15 @@ func startRelay(cfg *AppConfig, models []ModelConfig, question string) (*Session
 	default:
 		return nil, fmt.Errorf("已有一场讨论正在进行（同时只允许一场，§14），请等待其结束或先停止")
 	}
-	dir := newSessionDir()
+	// B2：抢到闸位后先挂失败释放：MkdirAll/WriteFile 失败时 return 会自动释放，
+	// 避免一次失败后闸位泄漏、永久无法开新会话；成功移交给会话 goroutine 后取消。
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			<-relaySlot
+		}
+	}()
+	dir := newSessionDirFn()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -152,6 +171,10 @@ func startRelay(cfg *AppConfig, models []ModelConfig, question string) (*Session
 		"startedAt": time.Now().Format(time.RFC3339),
 		"models":    modelIDs(models),
 	})
+	// B3：单会话设计，新会话开始时清空事件积压，避免上一场事件被新会话重放；
+	// seq 不清零（单调计数器跨会话保持，断线续传锚点不退化）。
+	globalHub.resetLog()
+	handedOff = true // 闸位移交给会话 goroutine 释放
 	go func() {
 		defer func() { <-relaySlot }() // 会话结束（含停止/出错）释放闸位
 		defer removeSession(sid)
@@ -331,7 +354,7 @@ func finishAs(s *Session, status string, hub *hub) {
 		"status":  status,
 		"dir":     s.Dir,
 	})
-	writeMeta(s.Dir, map[string]any{"status": status, "finishedAt": time.Now().Format(time.RFC3339)})
+	mergeMeta(s.Dir, map[string]any{"status": status, "finishedAt": time.Now().Format(time.RFC3339)})
 }
 
 // buildSystemPrompt 人设 + 语言 + 输出说明（§8 提示词外置，M1 内嵌默认）。
@@ -394,12 +417,7 @@ func maxInt(a, b int) int {
 
 // accumulateUsage meta.json 的 usage 累加（读改写走同一写者通道）。
 func accumulateUsage(dir, modelID string, u Usage) {
-	path := filepath.Join(dir, "meta.json")
-	data, err := os.ReadFile(path)
-	m := map[string]any{}
-	if err == nil {
-		_ = json.Unmarshal(data, &m)
-	}
+	m := readMeta(dir)
 	models, _ := m["models"].(map[string]any)
 	if models == nil {
 		models = map[string]any{}
@@ -418,17 +436,35 @@ func accumulateUsage(dir, modelID string, u Usage) {
 		"completionTokens": acc.CompletionTokens,
 		"totalTokens":      acc.TotalTokens,
 	}
-	m["models"] = models
 	total, _ := m["total"].(map[string]any)
 	if total == nil {
 		total = map[string]any{}
 	}
 	tp := getInt(total, "promptTokens") + u.PromptTokens
 	tc := getInt(total, "completionTokens") + u.CompletionTokens
-	m["total"] = map[string]any{
+	mergeMeta(dir, map[string]any{"models": models, "total": map[string]any{
 		"promptTokens":     tp,
 		"completionTokens": tc,
 		"totalTokens":      tp + tc,
+	}})
+}
+
+// readMeta 读 meta.json；缺失或损坏返回空 map（meta 是可重建的摘要，读失败不报错）。
+func readMeta(dir string) map[string]any {
+	m := map[string]any{}
+	if data, err := os.ReadFile(filepath.Join(dir, "meta.json")); err == nil {
+		_ = json.Unmarshal(data, &m)
+	}
+	return m
+}
+
+// mergeMeta 读现有 meta、合并 patch（顶层 key 覆盖）、再原子整写（B1）。
+// writeMeta 是整写：finishAs/accumulateUsage 直接传 patch 会把
+// question/mode/models/total/startedAt 等已有字段抹掉，必须走 merge。
+func mergeMeta(dir string, patch map[string]any) {
+	m := readMeta(dir)
+	for k, v := range patch {
+		m[k] = v
 	}
 	writeMeta(dir, m)
 }
