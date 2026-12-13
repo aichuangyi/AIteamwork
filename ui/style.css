@@ -301,6 +301,8 @@ select {
 .cost .tokens { color: var(--muted); }
 .cost.warn #costText { color: var(--warn); }
 
+.export-row { display: flex; gap: 8px; margin-bottom: 8px; }
+
 .input-row { display: flex; gap: 10px; align-items: flex-end; }
 
 textarea {

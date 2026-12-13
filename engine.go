@@ -204,7 +204,7 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 			return
 		}
 		if !speak(ctx, s, m, 1, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub) {
-			finishAs(s, "error", hub)
+			abortRelay(ctx, s, hub)
 			return
 		}
 	}
@@ -226,14 +226,14 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 			// 最后一位：综合结论（不带 rev）
 			if i == len(models)-1 {
 				if !speak(ctx, s, m, 2, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub) {
-					finishAs(s, "error", hub)
+					abortRelay(ctx, s, hub)
 					return
 				}
 				hub.publish("final", map[string]any{"speaker": m.ID})
 			} else {
 				// 其余：修订上一版（rev=1 追加，原稿保留）
 				if !speak(ctx, s, m, 2, 1, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub) {
-					finishAs(s, "error", hub)
+					abortRelay(ctx, s, hub)
 					return
 				}
 			}
@@ -295,12 +295,14 @@ func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeo
 		}
 	})
 	if err != nil {
+		// 用户停止：发 stopped 语义事件（终态 stopped 而非 error，§5 用户中断）
+		if speakCtx.Err() == context.Canceled && ctx.Err() != nil {
+			hub.publish("stopped", map[string]any{"speaker": m.ID, "message": "已停止"})
+			return false
+		}
 		msg := err.Error()
 		if speakCtx.Err() == context.DeadlineExceeded {
 			msg = "发言超时（" + fmt.Sprint(timeoutSec) + "s）"
-		}
-		if speakCtx.Err() == context.Canceled && ctx.Err() != nil {
-			msg = "已停止"
 		}
 		hub.publish("error", map[string]any{"speaker": m.ID, "message": msg})
 		return false
@@ -342,6 +344,16 @@ func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeo
 	// usage 累加进 meta（串行更新，§7.2）
 	accumulateUsage(s.Dir, m.ID, usage)
 	return true
+
+}
+
+// abortRelay 发言失败收尾：用户停止 → stopped，其余 → error（M2 停止正确性）。
+func abortRelay(ctx context.Context, s *Session, hub *hub) {
+	if ctx.Err() != nil {
+		finishAs(s, "stopped", hub)
+		return
+	}
+	finishAs(s, "error", hub)
 }
 
 // finishAs 会话收尾：更新状态 + meta，写终态事件。

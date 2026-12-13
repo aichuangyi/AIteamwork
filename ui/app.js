@@ -11,6 +11,7 @@ const state = {
   running: false,
   es: null,            // EventSource
   sessionId: null,
+  lastSession: null, // 最近一场会话 id（结束后仍可导出/回看）
   lastSeq: 0,
   reconnects: 0, // 重连限流计数：收到新消息才清零（B4）
   columns: {},         // speakerID -> {root, nameEl, stateEl, reasonEl, bodyEl, done}
@@ -355,6 +356,7 @@ function handleEvent(e) {
   switch (e.type) {
     case "round_start":
       showRoundBanner(`第 ${d.round} 轮开始 · ${(d.speakers || []).join(" → ")}`);
+      $("exportRow").hidden = false; // 会话进行中也可导出当前进度
       break;
     case "speaker_start":
       ensureColumn(d.speaker, d.name, d.round, d.rev);
@@ -392,6 +394,7 @@ function handleEvent(e) {
 function finishRun(status) {
   closeStream();
   state.running = false;
+  state.lastSession = state.sessionId; // 保留：结束后仍可导出/回看
   state.sessionId = null;
   $("btnSend").hidden = false;
   $("btnStop").hidden = true;
@@ -402,6 +405,7 @@ function finishRun(status) {
     }
   });
 }
+}
 
 function resetBoard() {
   $("emptyState").hidden = true;
@@ -411,6 +415,7 @@ function resetBoard() {
   state.lastSeq = 0;
   $("roundBanner").hidden = true;
   $("costBar").hidden = true;
+  $("exportRow").hidden = true;
   updateCost();
 }
 
@@ -456,12 +461,10 @@ function ensureColumn(speaker, name, round, rev) {
 }
 
 function setActive(speaker, active) {
-  const c = state.columns[speaker];
   if (!c) return;
   c.root.classList.toggle("active", active);
   if (!c.done) c.stateEl.textContent = active ? "思考中…" : "发言中…";
 }
-
 function appendBody(speaker, text) {
   const c = state.columns[speaker];
   if (!c) return;
@@ -471,15 +474,24 @@ function appendBody(speaker, text) {
   if (tail) {
     c.bodyEl.appendChild(document.createTextNode(tail));
     c.renderedLen = c.text.length;
+    followScroll(c.bodyEl); // 流式跟随：贴底才滚，用户上翻看历史时不打扰
   }
+}
+
+function followScroll(el) {
+  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  if (nearBottom) el.scrollTop = el.scrollHeight;
 }
 
 function appendReason(speaker, text) {
   const c = state.columns[speaker];
   if (!c) return;
-  c.reason += text;
-  c.reasonEl.hidden = false;
-  c.reasonEl.textContent = c.reason;
+  if (c.reasonEl.hidden) c.reasonEl.hidden = false;
+  if (text) {
+    // 增量追加：长 reasoning 流式期间不全量重写，避免卡顿
+    c.reasonEl.appendChild(document.createTextNode(text));
+    followScroll(c.reasonEl);
+  }
 }
 
 function markDone(speaker, usage, chars) {
@@ -509,11 +521,31 @@ function updateCost() {
     const m = (state.config?.models || []).find((x) => x.id === sid);
     if (m) {
       cost += u.prompt / 1e6 * (m.priceIn || 0) + u.completion / 1e6 * (m.priceOut || 0);
+
     }
   }
   $("costBar").hidden = prompt + completion === 0;
   $("tokenText").textContent = `${prompt + completion} tokens（入 ${prompt} / 出 ${completion}）`;
   $("costText").textContent = `本场消耗 ¥${cost.toFixed(4)}`;
+}
+
+/* ---------- 会话导出（§8 两种格式） ---------- */
+
+async function exportSession(format) {
+  const sid = state.lastSession || state.sessionId;
+  if (!sid) { toast("还没有可导出的会话", true); return; }
+  try {
+    const r = await api("/api/export", {
+      method: "POST",
+      body: JSON.stringify({ sessionID: sid, format }),
+    });
+    await navigator.clipboard.writeText(r.text);
+    toast(format === "paste"
+      ? "可粘贴版已复制：问题 + 各模型最终立场（去过程噪音）"
+      : "完整记录已复制（含修订轨迹）");
+  } catch (err) {
+    toast("导出失败：" + err.message, true);
+  }
 }
 
 /* ---------- 交互绑定 ---------- */
@@ -523,6 +555,8 @@ function bindUI() {
   $("btnSettingsClose").addEventListener("click", () => { $("settings").hidden = true; });
   $("btnSaveConfig").addEventListener("click", saveConfig);
   $("btnAddModel").addEventListener("click", addModel);
+  $("btnExportPaste").addEventListener("click", () => exportSession("paste"));
+  $("btnExportFull").addEventListener("click", () => exportSession("full"));
 
   document.querySelectorAll("#modeTabs .tab").forEach((tab) => {
     tab.addEventListener("click", () => {

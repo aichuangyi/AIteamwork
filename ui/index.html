@@ -76,6 +76,10 @@
       <span id="costText">本场消耗 ¥0.00</span>
       <span class="tokens" id="tokenText">0 tokens</span>
     </div>
+    <div class="export-row" id="exportRow" hidden>
+      <button class="ghost sm" id="btnExportPaste" title="问题 + 各模型最终立场 + 结论，去过程噪音，可直接贴给外部 AI">复制可粘贴版</button>
+      <button class="ghost sm" id="btnExportFull" title="board.md 完整记录（含修订轨迹）">复制完整记录</button>
+    </div>
     <div class="input-row">
       <textarea id="question" rows="1" placeholder="输入问题，Enter 发送，Shift+Enter 换行…"></textarea>
       <button class="primary" id="btnSend" disabled>开始</button>

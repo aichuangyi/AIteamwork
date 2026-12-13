@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -145,6 +146,56 @@ func buildRelayContext(question string, speeches []Speech) string {
 		}
 	}
 	return b.String()
+}
+
+// 导出（§8 会话导出两种格式）：paste = 可粘贴格式（去过程噪音），
+// full = 完整记录（board.md 全文，含修订轨迹）。
+
+// verdictRe 表态专用围栏（M3 圆桌用；导出只剥该围栏，不剥正文里的 json 示例）。
+var verdictRe = regexp.MustCompile("(?s)```aiteamwork-verdict.*?```")
+
+// anchorLineRe 机器锚点整行（导出前剥掉，注释噪音既占 token 又易误导对面模型）。
+var anchorLineRe = regexp.MustCompile(`<!-- at:round=\d+ speaker=\S+(?: role=\S+)?(?: rev=\d+)? -->\n?`)
+
+// stripForExport 剥机器锚点 + 表态围栏（只剥专用围栏，正文 json 示例保留）。
+func stripForExport(s string) string {
+	s = verdictRe.ReplaceAllString(s, "")
+	s = anchorLineRe.ReplaceAllString(s, "")
+	return s
+}
+
+// buildPasteExport 可粘贴格式：问题 + 各模型最终立场 + 结论。
+// 立场取每 speaker 的最新版本（round 大者优先，同 round 取 rev 大者）。
+func buildPasteExport(question string, speeches []Speech) string {
+	var b strings.Builder
+	b.WriteString("# 问题\n\n" + question + "\n\n")
+	latest := map[string][2]int{}
+	for _, s := range speeches {
+		cur := latest[s.Speaker]
+		if s.Round > cur[0] || (s.Round == cur[0] && s.Rev > cur[1]) {
+			latest[s.Speaker] = [2]int{s.Round, s.Rev}
+		}
+	}
+	for _, s := range speeches {
+		if [2]int{s.Round, s.Rev} != latest[s.Speaker] {
+			continue
+		}
+		title := fmt.Sprintf("## %s（第 %d 轮%s）\n\n", s.Speaker, s.Round, revNote(s.Rev))
+		b.WriteString(title + stripForExport(s.Body) + "\n\n")
+	}
+	return b.String()
+}
+
+func revNote(rev int) string {
+	if rev > 0 {
+		return "，修订版"
+	}
+	return ""
+}
+
+// buildFullExport 完整记录：board.md 剥锚点后全文（原稿与修订版都保留）。
+func buildFullExport(board string) string {
+	return stripForExport(board)
 }
 
 // writeMeta 写 meta.json（原子整写：临时文件+rename，绝不与 board.md 共用 append 通道；

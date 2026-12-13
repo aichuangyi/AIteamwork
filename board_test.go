@@ -138,3 +138,47 @@ func TestBuildRelayContextPicksNewestByRoundThenRev(t *testing.T) {
 		t.Fatal("B 的发言不应被过滤")
 	}
 }
+
+// M2 导出：可粘贴格式必须剥掉机器锚点与表态围栏，但保留正文里的 json 示例。
+func TestBuildPasteExportStripsAnchorsAndVerdict(t *testing.T) {
+	speeches := []Speech{
+		{Round: 1, Speaker: "modelA", Body: "我的方案如下：\n\n```json\n{\"example\": true}\n```\n\n注意这是正文示例。"},
+		{Round: 1, Speaker: "modelB", Body: "反对。理由：\n\n<!-- 这是正文里的注释，不是锚点 -->"},
+	}
+	got := buildPasteExport("问题X", speeches)
+	if strings.Contains(got, "<!-- at:") {
+		t.Fatalf("可粘贴版残留机器锚点: %s", got)
+	}
+	if !strings.Contains(got, "```json\n{\"example\": true}\n```") {
+		t.Fatalf("正文里的 json 示例被误剥（只能剥 aiteamwork-verdict 专用围栏）: %s", got)
+	}
+	if !strings.Contains(got, "问题X") || !strings.Contains(got, "## modelA") || !strings.Contains(got, "## modelB") {
+		t.Fatalf("可粘贴版缺问题或立场段: %s", got)
+	}
+}
+
+// M2 导出：表态围栏只剥专用围栏，正文同名围栏示例不受影响（§4 规则）。
+func TestStripForExportVerdictFenceOnly(t *testing.T) {
+	body := "结论如下：\n\n```aiteamwork-verdict\n{\"verdict\": \"agree\"}\n```\n\n正文示例：\n\n```json\n{\"keep\": 1}\n```\n"
+	got := stripForExport(body)
+	if strings.Contains(got, "aiteamwork-verdict") {
+		t.Fatalf("专用表态围栏未剥: %s", got)
+	}
+	if !strings.Contains(got, "{\"keep\": 1}") {
+		t.Fatalf("正文 json 示例被误剥: %s", got)
+	}
+}
+
+// M2 导出：完整记录保留全部版本（修订轨迹），仅剥锚点。
+func TestBuildFullExportKeepsRevisions(t *testing.T) {
+	board := "# 讨论黑板\n\n## 问题\nQ\n\n" +
+		"<!-- at:round=1 speaker=A role=answer -->\n初版立场\n\n" +
+		"<!-- at:round=2 speaker=A role=revise rev=1 -->\n修订版立场\n\n"
+	got := buildFullExport(board)
+	if strings.Contains(got, "<!-- at:") {
+		t.Fatalf("完整记录残留锚点: %s", got)
+	}
+	if !strings.Contains(got, "初版立场") || !strings.Contains(got, "修订版立场") {
+		t.Fatalf("完整记录丢了修订轨迹: %s", got)
+	}
+}

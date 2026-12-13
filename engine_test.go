@@ -2,9 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // subscribe 断线续传：订阅后应按 seq 补发 since 之后的积压事件。
@@ -170,5 +176,105 @@ func TestHubResetLogKeepsSeq(t *testing.T) {
 	unsub()
 	if got.Seq != 3 {
 		t.Fatalf("补发应只有新会话事件，实际补发 seq=%d", got.Seq)
+	}
+}
+
+// M2 验收②：停止后无新请求、会话终态 stopped、已完成的发言保留在黑板。
+func TestStopHaltsUpstreamRequests(t *testing.T) {
+	var reqs int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := atomic.AddInt32(&reqs, 1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		writeChunk := func(delta map[string]any, finish any) {
+			chunk := map[string]any{"choices": []map[string]any{{
+				"index": 0, "delta": delta, "finish_reason": finish,
+			}}}
+			raw, _ := json.Marshal(chunk)
+			fmt.Fprintf(w, "data: %s\n\n", raw)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		if n == 1 {
+			// 第一位模型完整发言（供黑板留档）
+			for _, c := range []string{"第一版：", "我认为方案可行。", "论证如下。"} {
+				writeChunk(map[string]any{"content": c}, nil)
+				time.Sleep(10 * time.Millisecond)
+			}
+			writeChunk(map[string]any{}, "stop")
+			return
+		}
+		// 后续模型：发一个 delta 后挂住，等客户端断开（模拟长流被打断）
+		writeChunk(map[string]any{"content": "后续发言开头……"}, nil)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	cfg := defaultConfig()
+	cfg.Settings.EnableRevision = false // 只跑首轮 3 连发，便于断言
+	models := []ModelConfig{
+		{ID: "a", Name: "提案者", Provider: "openai", BaseURL: srv.URL, Model: "m",
+			APIKey: "k", Caps: Capabilities{SupportsSystem: true, SupportsTemperature: true}},
+		{ID: "b", Name: "审查者", Provider: "openai", BaseURL: srv.URL, Model: "m",
+			APIKey: "k", Caps: Capabilities{SupportsSystem: true, SupportsTemperature: true}},
+		{ID: "c", Name: "综合者", Provider: "openai", BaseURL: srv.URL, Model: "m",
+			APIKey: "k", Caps: Capabilities{SupportsSystem: true, SupportsTemperature: true}},
+	}
+
+	s, err := startRelay(cfg, models, "停止验证问题")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.cancel()
+
+	// 等第二位模型开始请求（第一位已完成，黑板已留档）
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && atomic.LoadInt32(&reqs) < 2 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := atomic.LoadInt32(&reqs); got < 2 {
+		t.Fatalf("第二位模型应已开始请求，实际 %d", got)
+	}
+
+	// 停止会话
+	s.cancel()
+
+	// 等终态 stopped
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		st := s.Status
+		s.mu.Unlock()
+		if st == "stopped" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.mu.Lock()
+	st := s.Status
+	s.mu.Unlock()
+	if st != "stopped" {
+		t.Fatalf("停止后会话状态应为 stopped，实际 %q", st)
+	}
+
+	// 停止后无新请求：计数短窗内不增长
+	before := atomic.LoadInt32(&reqs)
+	time.Sleep(300 * time.Millisecond)
+	if after := atomic.LoadInt32(&reqs); after != before {
+		t.Fatalf("停止后仍有新请求：%d → %d", before, after)
+	}
+
+	// 已有发言保留在黑板
+	data, err := os.ReadFile(s.BoardPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	speeches := parseBoard(string(data))
+	if len(speeches) < 1 {
+		t.Fatalf("停止后黑板应保留已有发言，实际 %d 条", len(speeches))
+	}
+	if !strings.Contains(string(data), "我认为方案可行。") {
+		t.Fatalf("第一位的完整发言未保留在黑板")
 	}
 }

@@ -343,6 +343,46 @@ func newMux(port int) *http.ServeMux {
 		writeJSON(w, map[string]any{"id": sid, "board": string(data)})
 	})
 
+	// POST /api/export：导出会话（format=paste 可粘贴版 / full 完整记录；§8）。
+	// 会话进行中与结束后都可导出（停止后"导出当前进度"）；服务端同时落盘留档。
+	mux.HandleFunc("/api/export", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			SessionID string `json:"sessionID"`
+			Format    string `json:"format"` // paste | full
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.SessionID == "" {
+			writeJSON(w, map[string]any{"error": "缺少 sessionID"})
+			return
+		}
+		if strings.Contains(body.SessionID, "..") || strings.ContainsAny(body.SessionID, `\`) {
+			writeJSON(w, map[string]any{"error": "非法会话 id"})
+			return
+		}
+		dir := filepath.Join(sessionsRoot(), body.SessionID)
+		boardData, err := os.ReadFile(filepath.Join(dir, "board.md"))
+		if err != nil {
+			writeJSON(w, map[string]any{"error": "会话不存在或无黑板: " + body.SessionID})
+			return
+		}
+		meta := readMeta(dir)
+		var text string
+		if body.Format == "full" {
+			text = buildFullExport(string(boardData))
+			_ = os.WriteFile(filepath.Join(dir, "export-full.md"), []byte(text), 0o644)
+		} else {
+			text = buildPasteExport(asString(meta["question"]), parseBoard(string(boardData)))
+			_ = os.WriteFile(filepath.Join(dir, "export-paste.md"), []byte(text), 0o644)
+		}
+		writeJSON(w, map[string]any{"text": text})
+	})
+
 	// POST /api/quit：干净退出（WebView2 不可用、走系统浏览器回落时的唯一退出入口，P2-5）
 	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
 		if !allowLocalOnly(w, r, port) {
