@@ -54,7 +54,6 @@ body {
   flex: 0 0 auto;
 }
 .side-title { font-weight: 600; font-size: 14px; letter-spacing: .3px; }
-.side-head .ver { margin-left: auto; }
 .new-chat {
   display: flex; align-items: center; gap: 8px;
   margin: 0 12px 6px;
@@ -120,6 +119,19 @@ body {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .top-hint { font-size: 11px; color: var(--muted); }
+
+/* ---------- 顶栏快捷入口：版本 / 亮暗 / 中英 ---------- */
+.head-quick { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.head-quick .ver { margin-left: 6px; }
+.tq {
+  width: 22px; height: 22px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; line-height: 1; cursor: pointer;
+  color: var(--muted); background: transparent;
+  border: 1px solid transparent; border-radius: 6px;
+}
+.tq:hover { color: var(--text); background: var(--bg-3); }
+.tq.active { color: var(--accent); background: var(--bg-3); border-color: var(--border-2); }
 
 /* ---------- 回看历史会话（只读） ---------- */
 .history { display: block; max-width: 1000px; }

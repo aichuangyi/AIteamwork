@@ -119,3 +119,13 @@
 - [x] 运行时实测：GET `/` 200 LEN=9845（`LOGO_SVG=True`、`PANELS=True`）、GET `/ui/style.css` 200（`LOGO_RULE=True`）、GET `/api/config` 200、POST `/api/quit` → 进程退出。
 - [x] 文档：§9 增「软件图标（自有…）」条目（EA2 配色 + 两处渲染 + `WM_SETICON` 链路）。
 - [x] 提交 `d5995f0`（feat(icon)）已推送 `origin/main`。
+
+### 头部快捷入口证据 — pi（版本 / 亮暗 / 中英）
+- [x] 按用户贴图（参考 `D:\桌面\Freetoken Router`）在界面头部加入三入口：版本号 + 亮色/暗色 + 中文/英文，统一放 `#topbar` 右侧 `.head-quick` 组（侧栏 250px 太挤，参考项目 `.side-foot` 非头部，故选顶栏）；版本号从侧栏头部迁出避免重复。
+- [x] `ui/index.html`：删侧栏 `.ver`，顶栏 `#topHint` 后插 `.head-quick` = `<span class="ver" id="ver">v0.5.0</span>` + 4 按钮（`☀/☾` `data-theme-set`、`中/EN` `data-lang-set`，均带 `data-i18n-title` 兜底）。
+- [x] `ui/app.js`：`I18N` 增 `themeLight/themeDark/langZh/langEn` 键；`applyLang` 增 `[data-i18n-title]`（title + aria-label）与 `[data-lang-set]` 高亮；`applyTheme` 增 `[data-theme-set]` 高亮；新增 `quickTheme/quickLang`——先 apply → 同步 `state.config.settings.theme/uiLang` 与下拉值 → `renderModels()+renderSettings()` → `persistConfig(null, toast)` **立即落盘**；`bindUI` 绑点击。
+- [x] `ui/style.css`：删 `.side-head .ver{margin-left:auto}`；新增 `.head-quick`（flex 居中 gap 4px）+ `.tq`（22px 按钮、hover/active 高亮样式）。
+- [x] 门禁：`node --check ui/app.js` OK；`Stop-Process aiteamwork` 后 `go build -ldflags "-s -w -H windowsgui"` → `dist\aiteamwork.exe` 与根 `aiteamwork.exe` 均 **7,577,600 B**（较图标版 +3,584 B）。
+- [x] 运行时 DOM 验证（exe 端口 9423，CDP evaluate）：初始态 `ver="v0.5.0"` 在顶栏不在侧栏、`data-theme=dark`、`lang=zh-CN`、4 按钮 active 态正确（dark/zh 高亮）、title 正确（亮色/暗色/中文/English）。
+- [x] 点击行为验证：① 点 `[data-theme-set="light"]` → `data-theme=light`、light 按钮 active+`aria-pressed=true`、body 背景 `rgb(255,255,255)`；② 点 `[data-lang-set="en"]` → `documentElement.lang=en`、文案全切（「＋New chat」「Recent」「Models」「Settings」「Relay」「Roundtable」）、EN 高亮、主题不受影响；③ `GET /api/config` 确认落盘 `theme=light, uiLang=en`；④ 点回 dark+zh 复原（背景 `rgb(13,17,23)`、「＋新建对话」、`cfgTheme=dark, cfgUiLang=zh`）；⑤ `POST /api/quit` 进程正常退出。
+- [x] 文档：`开发文档.md` §9 增「头部快捷入口（版本 / 亮暗 / 中英）」条目，并修正侧栏描述（版本号已迁顶栏）。

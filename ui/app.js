@@ -100,6 +100,7 @@ const I18N = {
     settingsTitle: "设置",
     secAppearance: "外观与语言", secDiscussion: "讨论", secData: "数据与关于",
     labTheme: "主题", optDark: "深色", optLight: "亮色",
+    themeLight: "亮色", themeDark: "暗色", langZh: "中文", langEn: "English",
     labUILang: "界面语言", labZoom: "界面缩放",
     optZoomSm: "小", optZoomMd: "标准", optZoomLg: "大",
     labFoldSidebar: "启动即折叠侧栏",
@@ -127,6 +128,7 @@ const I18N = {
     settingsTitle: "Settings",
     secAppearance: "Appearance & language", secDiscussion: "Discussion", secData: "Data & about",
     labTheme: "Theme", optDark: "Dark", optLight: "Light",
+    themeLight: "Light", themeDark: "Dark", langZh: "Chinese", langEn: "English",
     labUILang: "UI language", labZoom: "Zoom",
     optZoomSm: "Small", optZoomMd: "Default", optZoomLg: "Large",
     labFoldSidebar: "Start with the sidebar collapsed",
@@ -160,12 +162,28 @@ function applyLang(lang) {
     const t = dict[el.dataset.i18nPh] || I18N.zh[el.dataset.i18nPh];
     if (t) el.placeholder = t;
   });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    const t = dict[el.dataset.i18nTitle] || I18N.zh[el.dataset.i18nTitle];
+    if (t) { el.title = t; el.setAttribute("aria-label", t); }
+  });
+  // 顶栏快捷切语言按钮的选中态与当前语言保持一致
+  document.querySelectorAll("[data-lang-set]").forEach((b) => {
+    const on = b.dataset.langSet === UI_LANG;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
 }
 
 const ZOOM_LEVELS = { sm: 0.9, md: 1, lg: 1.15 };
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
+  // 顶栏快捷切主题按钮的选中态与当前主题保持一致
+  document.querySelectorAll("[data-theme-set]").forEach((b) => {
+    const on = b.dataset.themeSet === document.documentElement.dataset.theme;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
 }
 
 // 用 body zoom + #app 高度补偿，避免 100vh 在缩放后溢出
@@ -183,6 +201,26 @@ function applyPrefs() {
   applyZoom(s.zoom);
   applyLang(s.uiLang);
   applySidebarCollapsed(s.sidebarCollapsed);
+}
+// 顶栏快捷入口（版本 / 亮暗 / 中英）：点击即时生效并立即落盘，无需再去设置面板保存
+async function quickTheme(next) {
+  applyTheme(next);
+  if (!state.config || !state.config.settings) return;
+  state.config.settings.theme = next;
+  const sel = $("cfgTheme");
+  if (sel) sel.value = next;
+  await persistConfig(null, L("主题已切换", "Theme switched"));
+}
+
+async function quickLang(next) {
+  applyLang(next);
+  if (!state.config || !state.config.settings) return;
+  state.config.settings.uiLang = next;
+  const sel = $("cfgUILang");
+  if (sel) sel.value = next;
+  renderModels();   // 模型卡片里的动态标签按新语言重建
+  renderSettings();
+  await persistConfig(null, L("界面语言已切换", "UI language switched"));
 }
 
 // 「模型」「设置」是两个独立抽屉，同一时刻只开一个
@@ -1137,6 +1175,13 @@ function bindUI() {
   $("btnAddModel").addEventListener("click", addModel);
   $("btnOpenAppDir").addEventListener("click", () => openDir("app"));
   $("btnOpenSessionsDir").addEventListener("click", () => openDir("sessions"));
+  // 顶栏快捷入口：版本号 #ver 由服务端注入；亮暗 / 中英按钮点击即时生效并立即落盘
+  document.querySelectorAll("[data-theme-set]").forEach((b) => {
+    b.addEventListener("click", () => quickTheme(b.dataset.themeSet));
+  });
+  document.querySelectorAll("[data-lang-set]").forEach((b) => {
+    b.addEventListener("click", () => quickLang(b.dataset.langSet));
+  });
   // 外观与语言即时生效（「保存设置」只决定是否写进 config.json）
   $("cfgTheme").addEventListener("change", () => applyTheme($("cfgTheme").value));
   $("cfgZoom").addEventListener("change", () => applyZoom($("cfgZoom").value));
