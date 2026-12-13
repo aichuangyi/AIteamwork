@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -230,7 +231,11 @@ func sessionsRoot() string {
 // sessionsRootFn 可替换（测试注入会话根目录用，与 newSessionDirFn 同模式）。
 var sessionsRootFn = sessionsRoot
 
+var sessionSeq uint64
+
 func newSessionDir() string {
-	name := time.Now().Format("20060102-150405")
+	// 秒级时间戳 + 单调序号：同秒启动的会话（测试密集启动/生产瞬时重开）目录名不碰撞，
+	// 避免 board.md/meta.json/ledger.json 跨会话污染。
+	name := fmt.Sprintf("%s-%d", time.Now().Format("20060102-150405"), atomic.AddUint64(&sessionSeq, 1))
 	return filepath.Join(sessionsRootFn(), name)
 }

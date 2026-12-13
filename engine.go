@@ -87,6 +87,7 @@ func (h *hub) resetLog() {
 type Session struct {
 	ID        string
 	Dir       string
+	Mode      string // relay | roundtable
 	BoardPath string
 	Question  string
 	Models    []ModelConfig
@@ -126,8 +127,13 @@ var relaySlot = make(chan struct{}, 1)
 // newSessionDirFn 可替换（测试注入目录创建失败路径用，B2 回归测试）。
 var newSessionDirFn = newSessionDir
 
-// startRelay 创建会话并异步跑接力流程（§3.1）。
+// startRelay 接力模式入口（包装 startSession，测试与旧调用兼容）。
 func startRelay(cfg *AppConfig, models []ModelConfig, question string) (*Session, error) {
+	return startSession(cfg, models, question, "relay")
+}
+
+// startSession 创建会话并异步跑指定模式流程（relay §3.1 / roundtable §3.2）。
+func startSession(cfg *AppConfig, models []ModelConfig, question, mode string) (*Session, error) {
 	if len(models) < 2 {
 		return nil, fmt.Errorf("至少需要 2 个模型才能接力，当前 %d 个", len(models))
 	}
@@ -161,13 +167,13 @@ func startRelay(cfg *AppConfig, models []ModelConfig, question string) (*Session
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
-		ID: sid, Dir: dir, BoardPath: boardPath,
+		ID: sid, Dir: dir, Mode: mode, BoardPath: boardPath,
 		Question: question, Models: models,
 		cancel: cancel, Status: "running",
 	}
 	registerSession(s)
 	writeMeta(dir, map[string]any{
-		"id": sid, "question": question, "mode": "relay",
+		"id": sid, "question": question, "mode": mode,
 		"startedAt": time.Now().Format(time.RFC3339),
 		"models":    modelIDs(models),
 	})
@@ -178,7 +184,12 @@ func startRelay(cfg *AppConfig, models []ModelConfig, question string) (*Session
 	go func() {
 		defer func() { <-relaySlot }() // 会话结束（含停止/出错）释放闸位
 		defer removeSession(sid)
-		runRelay(ctx, s, cfg)
+		switch s.Mode {
+		case "roundtable":
+			runRoundtable(ctx, s, cfg)
+		default:
+			runRelay(ctx, s, cfg)
+		}
 	}()
 	return s, nil
 }
@@ -247,21 +258,12 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 	finishAs(s, "done", hub)
 }
 
-// speak 让一个模型发言：读黑板 → 拼 prompt → 流式调用 → 追加锚点块。
-// 返回 false 表示出错或取消，调用方据此终止本轮。
-func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeoutSec int, language string, hub *hub) bool {
+// speakCore 流式发言核心：拼 prompt（systemPrompt/contextText 由调用方按模式准备）
+// → 流式调用 → 追加锚点块 → usage 累加。返回发言正文；ok=false 表示出错或取消。
+func speakCore(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeoutSec int, language, systemPrompt, contextText string, hub *hub) (string, bool) {
 	hub.publish("speaker_start", map[string]any{
 		"speaker": m.ID, "name": m.Name, "round": round, "rev": rev,
 	})
-
-	// 读黑板（引擎代读，§2 规则 1）→ 过滤出接力上下文视图
-	data, err := os.ReadFile(s.BoardPath)
-	if err != nil {
-		hub.publish("error", map[string]any{"speaker": m.ID, "message": "读取黑板失败: " + err.Error()})
-		return false
-	}
-	speeches := parseBoard(string(data))
-	contextText := buildRelayContext(s.Question, speeches)
 
 	// 单次发言超时（settings.timeoutSec）
 	speakCtx, cancel := context.WithTimeout(ctx, time.Duration(maxInt(timeoutSec, 30))*time.Second)
@@ -273,7 +275,7 @@ func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeo
 			"speaker": m.ID,
 			"message": fmt.Sprintf("provider %q 尚未支持（M4）", m.Provider),
 		})
-		return false
+		return "", false
 	}
 
 	var (
@@ -281,7 +283,7 @@ func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeo
 		accReason []string
 	)
 	res, err := adapter.Stream(speakCtx, ChatRequest{
-		System:    buildSystemPrompt(m, round, rev, language),
+		System:    systemPrompt,
 		Messages:  []Message{{Role: "user", Content: contextText}},
 		MaxTokens: 4096,
 	}, m, func(d Delta) {
@@ -298,14 +300,14 @@ func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeo
 		// 用户停止：发 stopped 语义事件（终态 stopped 而非 error，§5 用户中断）
 		if speakCtx.Err() == context.Canceled && ctx.Err() != nil {
 			hub.publish("stopped", map[string]any{"speaker": m.ID, "message": "已停止"})
-			return false
+			return "", false
 		}
 		msg := err.Error()
 		if speakCtx.Err() == context.DeadlineExceeded {
 			msg = "发言超时（" + fmt.Sprint(timeoutSec) + "s）"
 		}
 		hub.publish("error", map[string]any{"speaker": m.ID, "message": msg})
-		return false
+		return "", false
 	}
 
 	body := res.Text
@@ -318,12 +320,12 @@ func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeo
 			"speaker": m.ID,
 			"message": "上游返回空响应（错误体或拒答），本次发言失败",
 		})
-		return false
+		return "", false
 	}
 	usage := res.Usage
 	if usage.TotalTokens == 0 {
 		usage = Usage{
-			PromptTokens:     estimateTokens(buildSystemPrompt(m, round, rev, language) + contextText),
+			PromptTokens:     estimateTokens(systemPrompt + contextText),
 			CompletionTokens: estimateTokens(body),
 		}
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
@@ -343,8 +345,23 @@ func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeo
 
 	// usage 累加进 meta（串行更新，§7.2）
 	accumulateUsage(s.Dir, m.ID, usage)
-	return true
+	return body, true
+}
 
+// speak 接力发言：读黑板 → 接力上下文视图 → speakCore。
+// 返回 false 表示出错或取消，调用方据此终止本轮。
+func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeoutSec int, language string, hub *hub) bool {
+	// 读黑板（引擎代读，§2 规则 1）→ 过滤出接力上下文视图
+	data, err := os.ReadFile(s.BoardPath)
+	if err != nil {
+		hub.publish("error", map[string]any{"speaker": m.ID, "message": "读取黑板失败: " + err.Error()})
+		return false
+	}
+	speeches := parseBoard(string(data))
+	contextText := buildRelayContext(s.Question, speeches)
+	_, ok := speakCore(ctx, s, m, round, rev, timeoutSec, language,
+		buildSystemPrompt(m, round, rev, language), contextText, hub)
+	return ok
 }
 
 // abortRelay 发言失败收尾：用户停止 → stopped，其余 → error（M2 停止正确性）。

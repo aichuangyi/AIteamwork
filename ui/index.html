@@ -16,7 +16,7 @@
     </div>
     <nav class="tabs" id="modeTabs">
       <button class="tab active" data-mode="relay">接力</button>
-      <button class="tab" data-mode="roundtable" title="M3 开发中">圆桌</button>
+      <button class="tab" data-mode="roundtable">圆桌</button>
     </nav>
     <div class="spacer"></div>
     <button class="ghost" id="btnSettings" title="模型与讨论配置">⚙ 配置</button>
@@ -53,7 +53,7 @@
               <input type="number" id="cfgTimeout" min="10" max="600" step="10">
             </label>
           </div>
-          <label class="check-row">
+          <label class="check-row" id="revRow">
             <input type="checkbox" id="cfgRevision"> 启用第 2 轮修订（前 N-1 位修订自己上一版，末位出结论）
           </label>
         </div>

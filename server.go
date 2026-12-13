@@ -181,7 +181,7 @@ func newMux(port int) *http.ServeMux {
 		})
 	})
 
-	// POST /api/debate/start：创建会话并启动接力（§7.2）
+	// POST /api/debate/start：创建会话并启动引擎（relay 接力 / roundtable 圆桌）
 	mux.HandleFunc("/api/debate/start", func(w http.ResponseWriter, r *http.Request) {
 		if !allowLocalOnly(w, r, port) {
 			return
@@ -192,6 +192,7 @@ func newMux(port int) *http.ServeMux {
 		}
 		var body struct {
 			Question string `json:"question"`
+			Mode     string `json:"mode"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Question) == "" {
 			writeJSON(w, map[string]any{"error": "问题不能为空"})
@@ -214,11 +215,15 @@ func newMux(port int) *http.ServeMux {
 			writeJSON(w, map[string]any{"error": "至少需要 2 个填了 API Key 的模型（当前 " + strconv.Itoa(len(ready)) + " 个）"})
 			return
 		}
-		if cfg.Settings.Mode != "relay" {
-			writeJSON(w, map[string]any{"error": "M1 只支持接力模式；圆桌 M3 开发中"})
+		mode := strings.TrimSpace(body.Mode)
+		if mode == "" {
+			mode = cfg.Settings.Mode
+		}
+		if mode != "relay" && mode != "roundtable" {
+			writeJSON(w, map[string]any{"error": "模式无效：" + mode + "（仅支持 relay 或 roundtable）"})
 			return
 		}
-		s, err := startRelay(cfg, ready, strings.TrimSpace(body.Question))
+		s, err := startSession(cfg, ready, strings.TrimSpace(body.Question), mode)
 		if err != nil {
 			writeJSON(w, map[string]any{"error": err.Error()})
 			return

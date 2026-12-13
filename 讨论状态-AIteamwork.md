@@ -30,7 +30,9 @@
 - [x] 审核 pi 的 M1（v0.2.0，提交 6006ede）：build/vet/test 全绿，7 条验收链实测通过，检出 2 个 P1 + 6 个 P2 + 4 个 P3
 - [x] 审核 pi 的修复提交 a0674db：2 个 P1 均修好、5/6 个 P2 修好、4 个 P3 全修；新检出 B1(P1) + B2/B3(P2) + B4-B6(P3)
 - [x] 审核 9f7135f（B1–B6 修复）与 M2（a912bb3 + 441e9a1）：B1/B2/B3 实测闭环，B4–B6 代码到位；M2 后端三项验收实测通过
-- [ ] pi 修 UI 两处（app.js:408 多余 `}`、setActive 缺 const c）并重出 0.3.0 exe，然后把 node --check 加进门禁
+- [x] 审核 adafffe（M2 前端三修 + 语法门禁）：P0/P1/P3 均实测闭环，exe 重出口径正确，node --check 门禁在位，已签字 M2 通过
+- [x] M3 开工前四条圆桌机制遗留全部落实：①表态围栏唯一标识 `aiteamwork-verdict`（0/多个都判解析失败，正文同名围栏不参与）；②Round 0 禁 verdict（盲答轮互不可见，杜绝第 0 轮假收敛）；③关闭权 + parked 反滥用（open 只能由 raisedBy 关闭，坚持 open 清零计数，只在连续 2 轮完全未提及时转 parked）；④严格多数改 ⌊N/2⌋+1（N=2→2、3→2、4→3、5→3、6→4，单调）
+- [x] M3 圆桌模式完成（verdict/ledger/roundtable + server mode + UI 模式切换）：表态解析与台账纯函数单测、收敛判定、圆桌调度（Round 0 盲答并行 → 辩论轮内并行 → 表态校验 → 台账 → 收敛判定 → 结论轮）、未收敛强制总结并披露剩余议题。集成测试两例（收敛/未收敛）实测通过；会话目录唯一化（秒级时间戳+序号，防同秒碰撞污染 board/ledger）
 
 ### 未解决项与下一步
 - 待用户拍板：栈是否 Go+WebView2（推荐）、首版做接力还是直接圆桌（推荐先接力）、轮内并行是否接受（推荐接受）。
@@ -46,7 +48,11 @@
 - 【M1 工程判定】功能验收 5 条通过（骨架/配置面板/Adapter+连通测试/接力 1 轮/配置持久），工程验收不通过：2 个 P1 数据/续传缺陷。GUI 窗口与三栏渲染未做视觉实测，需用户双击 dist\aiteamwork.exe 亲眼确认一次。
 - 【M2 审核实测】B1 ✓ 终态 meta.json 保留 question/mode/models/total/status；B3 ✓ 第二场 since=0 补发 30 条、0 条属第一场；停止 ✓ 终态 stopped、请求数 2 停住不增、黑板保留 1 段；导出 ✓ paste 剥锚点+剥 verdict 围栏+保留正文 json 示例+只取最新立场+含问题与三方，full 保留修订轨迹；会话目录 3 件齐全；21 单测全过、gofmt/vet/build 干净。
 - 【M2 阻断缺陷】P0≫ `ui/app.js:408` 多一个 `}`，`node --check` 报 SyntaxError，整页 JS 不执行（删该行后语法即通过，确认仅此一处）；P1≫ setActive 第 464 行 `if (!c)` 但 `const c = state.columns[speaker]` 已被删，修好语法后每次发言都会抛 ReferenceError；P2≫ `dist/aiteamwork.exe` 仍是 09:54 的 0.2.0 构建（二进制中 0.3.0 出现 0 次、0.2.0 出现 2 次），M2 产物未重出；P3≫ paste 导出标题用内部 id（model-2）而非显示名（审查者）。
+- 【adafffe 复验证据】node --check exit 0；setActive 已补回 const c；gofmt 空 / build / vet 干净 / 22 测试全过；exe 7,032,832 B（12:36）、含 0.3.0×2 与 0.2.0×0、PE Subsystem=2(GUI)；build.bat 门禁失败即 exit /b 1、node 缺失仅 WARN。实测 paste 导出输出 `## 提案者`/`## 审查者`，映射缺失时回退 `## model-3`；full 仍剥锚点且保留修订轨迹。
+- 【运行时冒烟】真实启动 dist\aiteamwork.exe：PID 起来、监听端口下 GET /api/config 200（无明文 key）、GET / 200（3258 字节 UI）、POST /api/quit 返回 ok 且 4 秒后进程已退出——窗口模式退出路径（B6）实测可用。
+- 【体积变化】dist 从 10.1 MB 降到 7.03 MB，与 `-s -w` 裁剪后的量级吻合（本地不带裁剪的构建约 10 MB），推测此前那份不是 build.bat 产物，不影响验收。
 - 【自纠】上一轮探针把两条 paste 断言写错（model-2 未修订，其初版就是最新立场；model-1 正文 json 示例随初版被修订取代，本不应出现在 paste），已重写探针复测通过，不计入缺陷。
+- 【M3 调试证据】集成测试初版两例失败，根因两条均不在引擎：①测试断言键拼成 `m.Model+"-x"`（Model 已含 -x）恒为 0，且结论轮只有 synthesizer 发请求（总数 7 而非 9）；②hub 事件直传 Go 原生值（`open` 是 int、`issues` 是 []Issue），测试按 JSON 反序列化的 float64/[]any 断言恒失败。另修真实缺陷：newSessionDir 仅秒级时间戳，测试密集启动时同秒会话目录碰撞，board.md/ledger.json 跨会话污染（生产顺序开会话不撞，但目录唯一化更稳）。修复后两例实测通过。
 
 ### 工具使用与问题反馈
 - 无阻塞。

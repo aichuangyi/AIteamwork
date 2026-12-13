@@ -9,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   config: null,        // {version, settings, models, hasKeys}
   running: false,
+  mode: "relay",       // 当前讨论模式：relay 接力 / roundtable 圆桌
   es: null,            // EventSource
   sessionId: null,
   lastSession: null, // 最近一场会话 id（结束后仍可导出/回看）
@@ -297,7 +298,7 @@ async function startDebate() {
   try {
     const r = await api("/api/debate/start", {
       method: "POST",
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, mode: state.mode }),
     });
     resetBoard();
     state.sessionId = r.sessionID;
@@ -305,7 +306,7 @@ async function startDebate() {
     $("btnSend").hidden = true;
     $("btnStop").hidden = false;
     openStream();
-    toast("接力已开始");
+    toast(state.mode === "roundtable" ? "圆桌讨论已开始" : "接力已开始");
   } catch (err) {
     $("btnSend").disabled = false;
     toast("启动失败：" + err.message, true);
@@ -355,8 +356,27 @@ function handleEvent(e) {
   const d = e.data || {};
   switch (e.type) {
     case "round_start":
-      showRoundBanner(`第 ${d.round} 轮开始 · ${(d.speakers || []).join(" → ")}`);
+      if (d.blind) {
+        showRoundBanner(`第 ${d.round} 轮 · 盲答（各模型互不可见）`);
+      } else if (d.parallel) {
+        showRoundBanner(`第 ${d.round} 轮 · 各模型并行发言`);
+      } else {
+        showRoundBanner(`第 ${d.round} 轮开始 · ${(d.speakers || []).join(" → ")}`);
+      }
       $("exportRow").hidden = false; // 会话进行中也可导出当前进度
+      break;
+    case "verdict":
+      showVerdict(d.speaker, d.verdict, d.notes);
+      break;
+    case "convergence":
+      if (d.converged) {
+        showRoundBanner(`共识达成：${d.label || "全员一致"}`);
+        toast("共识达成：" + (d.label || "全员一致"));
+      } else {
+        const left = (d.open != null ? d.open : (d.issues || []).length) || 0;
+        showRoundBanner(`未收敛：剩余 ${left} 条分歧，结论如实标注`);
+        toast(`未收敛：剩余 ${left} 条分歧（已达最大轮数，结论禁止伪装收敛）`, true);
+      }
       break;
     case "speaker_start":
       ensureColumn(d.speaker, d.name, d.round, d.rev);
@@ -441,6 +461,11 @@ function ensureColumn(speaker, name, round, rev) {
   head.append(nameEl, stateEl);
   root.appendChild(head);
 
+  const verdictEl = document.createElement("span");
+  verdictEl.className = "col-verdict";
+  verdictEl.hidden = true;
+  root.appendChild(verdictEl);
+
   const reasonEl = document.createElement("div");
   reasonEl.className = "col-reason";
   reasonEl.hidden = true;
@@ -451,12 +476,25 @@ function ensureColumn(speaker, name, round, rev) {
   root.appendChild(bodyEl);
 
   $("columns").appendChild(root);
-  const col = { root, nameEl, stateEl, reasonEl, bodyEl, done: false,
+  const col = { root, nameEl, stateEl, verdictEl, reasonEl, bodyEl, done: false,
                 text: "", reason: "", renderedLen: 0 };
   state.columns[speaker] = col;
   if (rev > 0) stateEl.textContent = `第 ${round} 轮 · 修订版`;
   else if (round > 1) stateEl.textContent = `第 ${round} 轮`;
   return col;
+}
+
+// 表态徽章：AGREE 绿 / DISAGREE 黄 / 其余（无效、解析失败）红；notes 进 tooltip
+function showVerdict(speaker, verdict, notes) {
+  const c = state.columns[speaker];
+  if (!c || !c.verdictEl) return;
+  const v = String(verdict || "");
+  c.verdictEl.textContent = v === "AGREE" ? "AGREE" : v === "DISAGREE" ? "DISAGREE" : v === "" ? "" : v;
+  c.verdictEl.className = "col-verdict " +
+    (v === "AGREE" ? "v-agree" : v === "DISAGREE" ? "v-disagree" : "v-invalid");
+  c.verdictEl.hidden = v === "";
+  const list = Array.isArray(notes) ? notes.filter(Boolean) : [];
+  c.verdictEl.title = list.length ? list.join("\n") : "";
 }
 
 function setActive(speaker, active) {
@@ -562,9 +600,10 @@ function bindUI() {
     tab.addEventListener("click", () => {
       document.querySelectorAll("#modeTabs .tab").forEach((t) => t.classList.remove("active"));
       tab.classList.add("active");
-      if (tab.dataset.mode !== "relay") {
-        toast("圆桌模式 M3 开发中，当前为接力", true);
-      }
+      state.mode = tab.dataset.mode || "relay";
+      // 圆桌轮次由引擎调度，第 2 轮修订勾选不适用
+      const revRow = $("revRow");
+      if (revRow) revRow.hidden = state.mode === "roundtable";
     });
   });
 
