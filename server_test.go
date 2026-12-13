@@ -184,3 +184,50 @@ func TestExportRoute(t *testing.T) {
 		t.Fatalf("不存在会话应返回 error: status=%d body=%s", w.Code, w.Body.String())
 	}
 }
+
+// §6 / §4.1：结论页写入 meta 的少数派与 parked 披露必须出现在 paste 导出里（不能只存盘不导出）。
+func TestExportPasteIncludesDisclosure(t *testing.T) {
+	dir := t.TempDir()
+	orig := sessionsRootFn
+	sessionsRootFn = func() string { return dir }
+	defer func() { sessionsRootFn = orig }()
+
+	sid := "test-export-2"
+	sessionDir := filepath.Join(dir, sid)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "board.md"), []byte("## 问题\n如何评估？\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeMeta(sessionDir, map[string]any{
+		"id": sid, "question": "如何评估？", "mode": "roundtable",
+		"minorityMd": "## 保留意见（少数派）\n\n- model-2（DISAGREE）：成本被低估\n",
+		"parkedMd":   "## 保留分歧（未获提出方确认，已转 parked，共 1 条）\n\n- I2（提出方 model-3，第 2 轮）：成本 < 0.1 元\n",
+	})
+
+	mux := newMux(8238)
+	req := httptest.NewRequest(http.MethodPost, "/api/export",
+		strings.NewReader(`{"sessionID":"`+sid+`","format":"paste"}`))
+	req.Host = "127.0.0.1:8238"
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("paste export status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"保留意见（少数派）", "成本被低估", "已转 parked，共 1 条", "I2"} {
+		if !strings.Contains(resp.Text, want) {
+			t.Fatalf("paste 导出缺少披露内容 %q: %q", want, resp.Text)
+		}
+	}
+	// 落盘文件与返回一致
+	if onDisk, err := os.ReadFile(filepath.Join(sessionDir, "export-paste.md")); err != nil || !strings.Contains(string(onDisk), "成本被低估") {
+		t.Fatalf("export-paste.md 未写披露内容: %v", err)
+	}
+}
