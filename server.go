@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -8,15 +9,17 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 //go:embed ui
 var uiFS embed.FS
 
-// newMux M0 路由：静态 UI + 一个地基验证端点。
-// §8 的两道安全闸（key 掩码、Host/Origin 校验）M0 先落 Host/Origin 校验骨架，
-// M1 起在 /api/* 上全面启用。
+// newMux 路由（§7.2）：静态 UI + M1 API（配置/keys/测试/接力/SSE/停止/会话列表）。
 func newMux(port int) *http.ServeMux {
 	mux := http.NewServeMux()
 
@@ -29,19 +32,348 @@ func newMux(port int) *http.ServeMux {
 		serveStatic(w, r)
 	})
 
-	mux.HandleFunc("/api/hello", func(w http.ResponseWriter, r *http.Request) {
+	// ---- M1 API（全部过 allowLocalOnly 闸） ----
+
+	// GET /api/config：读配置（附 hasKey 状态；明文 key 永不出现在响应里，§8 闸①）
+	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
 		if !allowLocalOnly(w, r, port) {
 			return
 		}
-		// M0 地基验证：窗口内 fetch 拿到的字符串，UI 原样显示。
+		if r.Method == http.MethodPost {
+			var cfg AppConfig
+			if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+				writeJSON(w, map[string]any{"error": "配置解析失败: " + err.Error()})
+				return
+			}
+			// 防御：配置里混入明文 key 一律剔除（§8：config.json 永不出现明文 key）
+			for i := range cfg.Models {
+				if cfg.Models[i].KeyRef == "" {
+					cfg.Models[i].KeyRef = cfg.Models[i].ID
+				}
+			}
+			if err := saveConfig(&cfg); err != nil {
+				writeJSON(w, map[string]any{"error": err.Error()})
+				return
+			}
+			writeJSON(w, map[string]any{"ok": true})
+			return
+		}
+		cfg, err := loadConfig()
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		keysMu.RLock()
+		out := struct {
+			Version  int         `json:"version"`
+			Settings Settings    `json:"settings"`
+			Models   []ModelConf `json:"models"`
+			HasKeys  []bool     `json:"hasKeys"`
+		}{cfg.Version, cfg.Settings, cfg.Models, []bool{}}
+		for _, m := range cfg.Models {
+			_, ok := keysData[m.KeyRef]
+			out.HasKeys = append(out.HasKeys, ok)
+		}
+		keysMu.RUnlock()
+		writeJSON(w, out)
+	})
+
+	// POST /api/keys：保存明文 key 到 keys.dat（仅此入口；M4 起换 DPAPI，接口不变）
+	mux.HandleFunc("/api/keys", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			KeyRef string `json:"keyRef"`
+			Key    string `json:"key"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSON(w, map[string]any{"error": "参数解析失败"})
+			return
+		}
+		if body.KeyRef == "" || body.Key == "" {
+			writeJSON(w, map[string]any{"error": "keyRef 与 key 都不能为空"})
+			return
+		}
+		keysMu.Lock()
+		keysData[body.KeyRef] = body.Key
+		keysMu.Unlock()
+		if err := saveKeys(); err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "masked": maskKey(body.Key)})
+	})
+
+	// POST /api/models/test：连通性测试（发一句最小请求，返回耗时与回复）
+	mux.HandleFunc("/api/models/test", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" {
+			writeJSON(w, map[string]any{"ok": false, "error": "需要模型 id"})
+			return
+		}
+		cfg, err := loadConfig()
+		if err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		found := false
+		for _, m := range cfg.Models {
+			if m.ID == body.ID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			writeJSON(w, map[string]any{"ok": false, "error": "模型不存在: " + body.ID})
+			return
+		}
+		models := fillAPIKeys(cfg.Models)
+		var mc2 ModelConfig
+		for _, m := range models {
+			if m.ID == body.ID {
+				mc2 = m
+				break
+			}
+		}
+		if mc2.APIKey == "" {
+			writeJSON(w, map[string]any{"ok": false, "error": "未填写 API Key（keys.dat 里无此 keyRef）"})
+			return
+		}
+		adapter := newAdapter(mc2.Provider)
+		if adapter == nil {
+			writeJSON(w, map[string]any{"ok": false, "error": fmt.Sprintf("provider %q 尚未支持（M4）", mc2.Provider)})
+			return
+		}
+		start := time.Now()
+		ctx, cancel := contextWithTimeout(30 * time.Second)
+		defer cancel()
+		res, err := adapter.Stream(ctx, ChatRequest{
+			System:    "只回复两个字：收到",
+			Messages:  []Message{{Role: "user", Content: "连通性测试"}},
+			MaxTokens: 16,
+		}, mc2, func(d Delta) {})
+		if err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error(), "ms": time.Since(start).Milliseconds()})
+			return
+		}
 		writeJSON(w, map[string]any{
-			"message": fmt.Sprintf("地基验证通过：WebView2 窗口内 HTTP 请求打通（端口 %d，v%s）", port, Version),
-			"port":    port,
-			"version": Version,
+			"ok":    true,
+			"reply": strings.TrimSpace(res.Text),
+			"ms":    time.Since(start).Milliseconds(),
+			"usage": res.Usage,
 		})
 	})
 
+	// POST /api/debate/start：创建会话并启动接力（§7.2）
+	mux.HandleFunc("/api/debate/start", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Question string `json:"question"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Question) == "" {
+			writeJSON(w, map[string]any{"error": "问题不能为空"})
+			return
+		}
+		cfg, err := loadConfig()
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		models := fillAPIKeys(cfg.Models)
+		// 至少两个已配 key 的模型才能接力
+		ready := models[:0]
+		for _, m := range models {
+			if m.APIKey != "" {
+				ready = append(ready, m)
+			}
+		}
+		if len(ready) < 2 {
+			writeJSON(w, map[string]any{"error": "至少需要 2 个填了 API Key 的模型（当前 " + strconv.Itoa(len(ready)) + " 个）"})
+			return
+		}
+		if cfg.Settings.Mode != "relay" {
+			writeJSON(w, map[string]any{"error": "M1 只支持接力模式；圆桌 M3 开发中"})
+			return
+		}
+		s, err := startRelay(cfg, ready, strings.TrimSpace(body.Question))
+		if err != nil {
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"sessionID": s.ID, "dir": s.Dir})
+	})
+
+	// GET /api/stream?sid=&since=：SSE 事件流（可断线续传）
+	mux.HandleFunc("/api/stream", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		sid := r.URL.Query().Get("sid")
+		since, _ := strconv.Atoi(r.URL.Query().Get("since"))
+		if sid == "" {
+			writeJSON(w, map[string]any{"error": "缺少 sid"})
+			return
+		}
+		s := getSession(sid)
+		if s == nil {
+			writeJSON(w, map[string]any{"error": "会话不存在或已结束: " + sid})
+			return
+		}
+		streamSSE(w, sid, since)
+	})
+
+	// POST /api/debate/stop：取消在途请求（context cancel）
+	mux.HandleFunc("/api/debate/stop", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			SessionID string `json:"sessionID"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.SessionID == "" {
+			writeJSON(w, map[string]any{"error": "缺少 sessionID"})
+			return
+		}
+		s := getSession(body.SessionID)
+		if s == nil {
+			writeJSON(w, map[string]any{"error": "会话不存在或已结束"})
+			return
+		}
+		s.mu.Lock()
+		cancel := s.cancel
+		s.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		writeJSON(w, map[string]any{"ok": true})
+	})
+
+	// GET /api/sessions：历史会话列表（meta.json 摘要）
+	mux.HandleFunc("/api/sessions", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		root := sessionsRoot()
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			writeJSON(w, []any{})
+			return
+		}
+		type item struct {
+			ID    string `json:"id"`
+			Dir   string `json:"dir"`
+			Q     string `json:"question"`
+			Mode  string `json:"mode"`
+			Total any    `json:"total"`
+			Time  string `json:"time"`
+		}
+		var out []item
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			metaPath := filepath.Join(root, e.Name(), "meta.json")
+			data, err := os.ReadFile(metaPath)
+			if err != nil {
+				continue
+			}
+			var m map[string]any
+			if err := json.Unmarshal(data, &m); err != nil {
+				continue
+			}
+			out = append(out, item{
+				ID:   e.Name(),
+				Dir:  filepath.Join(root, e.Name()),
+				Q:    asString(m["question"]),
+				Mode: asString(m["mode"]),
+				Total: m["total"],
+				Time:  asString(m["startedAt"]),
+			})
+		}
+		writeJSON(w, out)
+	})
+
 	return mux
+}
+
+// streamSSE 把 hub 事件写给客户端：先补发 since 之后的积压，再实时转发。
+func streamSSE(w http.ResponseWriter, sid string, since int) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Connection", "keep-alive")
+
+	ch, unsub := globalHub.subscribe(since)
+	defer unsub()
+
+	writeSSE := func(e Event) {
+		data, _ := json.Marshal(e)
+		fmt.Fprintf(w, "data: %s\n\n", data)
+		flusher.Flush()
+	}
+
+	// 终态事件后关闭流（会话结束）
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
+			writeSSE(e)
+			if e.Type == "done" || e.Type == "stopped" || e.Type == "error" {
+				return
+			}
+		case <-time.After(15 * time.Second):
+			// 心跳注释行，保持连接（EventSource 自动重连）
+			fmt.Fprintf(w, ": keepalive\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+// writeSSE 帧（备用，当前直接内联在 streamSSE）
+func writeSSEFrame(w io.Writer, e Event) {
+	data, _ := json.Marshal(e)
+	fmt.Fprintf(w, "data: %s\n\n", data)
+}
+
+func asString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+func contextWithTimeout(d time.Duration) (context.Context, func()) {
+	return context.WithTimeout(context.Background(), d)
 }
 
 // serveStatic 内嵌 UI 静态资源
@@ -67,6 +399,23 @@ func serveStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
+	if name == "index.html" {
+		// 注入版本号，供 UI 顶栏展示（单一来源 version.go，避免 UI 兜底硬编码）
+		data, err := io.ReadAll(file)
+		if err != nil {
+			http.Error(w, "ui read failed", http.StatusInternalServerError)
+			return
+		}
+		script := "<script>window.AITEAMWORK_VERSION=\"" + Version + "\"</script>"
+		html := string(data)
+		if strings.Contains(html, "</head>") {
+			html = strings.Replace(html, "</head>", script+"</head>", 1)
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(html))
+		return
+	}
 	stat, _ := file.Stat()
 	// 开发期热调试友好：每次读盘（M0 规模可忽略）
 	http.ServeContent(w, r, name, stat.ModTime(), file.(io.ReadSeeker))

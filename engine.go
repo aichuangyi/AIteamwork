@@ -1,0 +1,422 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// engine.go：接力调度 + SSE 事件 hub（§7.2 / §3.1）。
+// M1 只做 relay；圆桌（M3）在同文件扩展 runRoundtable。
+
+// Event 每条 SSE 事件带自增 seq（断线续传：客户端带 since=<lastSeq> 重连）。
+type Event struct {
+	Seq  int    `json:"seq"`
+	Type string `json:"type"`
+	Data any    `json:"data"`
+}
+
+type hubClient struct {
+	ch chan Event
+}
+
+type hub struct {
+	mu      sync.Mutex
+	clients map[*hubClient]struct{}
+	log     []Event // 环形保留最近 2000 条，供重连补发
+}
+
+var globalHub = &hub{clients: map[*hubClient]struct{}{}}
+
+// publish 广播事件并计入 seq（写入顺序 = seq 顺序，便于续传对齐）。
+func (h *hub) publish(typ string, data any) Event {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := Event{Seq: len(h.log) + 1, Type: typ, Data: data}
+	h.log = append(h.log, e)
+	if len(h.log) > 2000 {
+		h.log = h.log[len(h.log)-2000:]
+	}
+	for c := range h.clients {
+		select {
+		case c.ch <- e:
+		default: // 慢客户端丢帧，靠 since 续传补
+		}
+	}
+	return e
+}
+
+// subscribe 注册订阅；返回事件流与退订函数。since 之前的按序补发。
+func (h *hub) subscribe(since int) (<-chan Event, func()) {
+	h.mu.Lock()
+	c := &hubClient{ch: make(chan Event, len(h.log)+1)}
+	h.clients[c] = struct{}{}
+	var backlog []Event
+	for _, e := range h.log {
+		if e.Seq > since {
+			backlog = append(backlog, e)
+		}
+	}
+	h.mu.Unlock()
+	// 缓冲区按 backlog 上限预留，补发不会阻塞（读方是本 handler 的读循环）
+	for _, e := range backlog {
+		c.ch <- e
+	}
+	return c.ch, func() {
+		h.mu.Lock()
+		delete(h.clients, c)
+		h.mu.Unlock()
+	}
+}
+
+// Session 一场讨论（同一时刻只跑一场，§14）。
+type Session struct {
+	ID        string
+	Dir       string
+	BoardPath string
+	Question  string
+	Models    []ModelConfig
+
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	Status string // running | done | stopped | error
+}
+
+var (
+	sessionsMu sync.Mutex
+	sessions   = map[string]*Session{}
+)
+
+func getSession(sid string) *Session {
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	return sessions[sid]
+}
+
+func registerSession(s *Session) {
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	sessions[s.ID] = s
+}
+
+func removeSession(sid string) {
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	delete(sessions, sid)
+}
+
+// startRelay 创建会话并异步跑接力流程（§3.1）。
+func startRelay(cfg *AppConfig, models []ModelConfig, question string) (*Session, error) {
+	if len(models) < 2 {
+		return nil, fmt.Errorf("至少需要 2 个模型才能接力，当前 %d 个", len(models))
+	}
+	dir := newSessionDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	sid := filepath.Base(dir)
+	boardPath := filepath.Join(dir, "board.md")
+	questionPath := filepath.Join(dir, "question.md")
+
+	// question.md：原始问题留档
+	if err := os.WriteFile(questionPath, []byte("# 问题\n\n"+question+"\n"), 0o644); err != nil {
+		return nil, err
+	}
+	// board.md 种子：问题头（只增不改，后续全部靠锚点追加）
+	appendBoard(boardPath, "# 讨论黑板\n\n## 问题\n"+question+"\n\n")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Session{
+		ID: sid, Dir: dir, BoardPath: boardPath,
+		Question: question, Models: models,
+		cancel: cancel, Status: "running",
+	}
+	registerSession(s)
+	writeMeta(dir, map[string]any{
+		"id": sid, "question": question, "mode": "relay",
+		"startedAt": time.Now().Format(time.RFC3339),
+		"models":    modelIDs(models),
+	})
+	go func() {
+		defer removeSession(sid)
+		runRelay(ctx, s, cfg)
+	}()
+	return s, nil
+}
+
+func modelIDs(models []ModelConfig) []string {
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+// runRelay 接力主流程：首轮 A→B→C 顺序发言；可选第 2 轮修订 + 综合结论。
+func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
+	hub := globalHub
+	models := s.Models
+
+	// Round 1：顺序发言，后手看全部前文（§3.1）
+	hub.publish("round_start", map[string]any{"round": 1, "speakers": modelIDs(models)})
+	for _, m := range models {
+		if ctx.Err() != nil {
+			finishAs(s, "stopped", hub)
+			return
+		}
+		if !speak(ctx, s, m, 1, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub) {
+			finishAs(s, "error", hub)
+			return
+		}
+	}
+	hub.publish("round_end", map[string]any{"round": 1})
+
+	// Round 2（可配）：前 N-1 位修订自己上一版（rev=1 追加块），
+	// 最后一位综合结论（§3.1）
+	if ctx.Err() != nil {
+		finishAs(s, "stopped", hub)
+		return
+	}
+	if cfg.Settings.EnableRevision && cfg.Settings.MaxRounds >= 2 {
+		hub.publish("round_start", map[string]any{"round": 2, "speakers": modelIDs(models)})
+		for i, m := range models {
+			if ctx.Err() != nil {
+				finishAs(s, "stopped", hub)
+				return
+			}
+			// 最后一位：综合结论（不带 rev）
+			if i == len(models)-1 {
+				if !speak(ctx, s, m, 2, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub) {
+					finishAs(s, "error", hub)
+					return
+				}
+				hub.publish("final", map[string]any{"speaker": m.ID})
+			} else {
+				// 其余：修订上一版（rev=1 追加，原稿保留）
+				if !speak(ctx, s, m, 2, 1, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub) {
+					finishAs(s, "error", hub)
+					return
+				}
+			}
+		}
+		hub.publish("round_end", map[string]any{"round": 2})
+	} else {
+		// 未开修订轮：首轮最后一位发言即结论
+		last := models[len(models)-1]
+		hub.publish("final", map[string]any{"speaker": last.ID})
+	}
+	finishAs(s, "done", hub)
+}
+
+// speak 让一个模型发言：读黑板 → 拼 prompt → 流式调用 → 追加锚点块。
+// 返回 false 表示出错或取消，调用方据此终止本轮。
+func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeoutSec int, language string, hub *hub) bool {
+	hub.publish("speaker_start", map[string]any{
+		"speaker": m.ID, "name": m.Name, "round": round, "rev": rev,
+	})
+
+	// 读黑板（引擎代读，§2 规则 1）→ 过滤出接力上下文视图
+	data, err := os.ReadFile(s.BoardPath)
+	if err != nil {
+		hub.publish("error", map[string]any{"speaker": m.ID, "message": "读取黑板失败: " + err.Error()})
+		return false
+	}
+	speeches := parseBoard(string(data))
+	contextText := buildRelayContext(s.Question, speeches)
+
+	// 单次发言超时（settings.timeoutSec）
+	speakCtx, cancel := context.WithTimeout(ctx, time.Duration(maxInt(timeoutSec, 30))*time.Second)
+	defer cancel()
+
+	adapter := newAdapter(m.Provider)
+	if adapter == nil {
+		hub.publish("error", map[string]any{
+			"speaker": m.ID,
+			"message": fmt.Sprintf("provider %q 尚未支持（M4）", m.Provider),
+		})
+		return false
+	}
+
+	var (
+		accText   []string
+		accReason []string
+	)
+	res, err := adapter.Stream(speakCtx, ChatRequest{
+		System:   buildSystemPrompt(m, round, rev, language),
+		Messages: []Message{{Role: "user", Content: contextText}},
+		MaxTokens: 4096,
+	}, m, func(d Delta) {
+		if d.Text != "" {
+			accText = append(accText, d.Text)
+			hub.publish("delta", map[string]any{"speaker": m.ID, "text": d.Text})
+		}
+		if d.Reasoning != "" {
+			accReason = append(accReason, d.Reasoning)
+			hub.publish("reasoning_delta", map[string]any{"speaker": m.ID, "reasoning": d.Reasoning})
+		}
+	})
+	if err != nil {
+		msg := err.Error()
+		if speakCtx.Err() == context.DeadlineExceeded {
+			msg = "发言超时（" + fmt.Sprint(timeoutSec) + "s）"
+		}
+		if speakCtx.Err() == context.Canceled && ctx.Err() != nil {
+			msg = "已停止"
+		}
+		hub.publish("error", map[string]any{"speaker": m.ID, "message": msg})
+		return false
+	}
+
+	body := res.Text
+	if body == "" {
+		body = joinStrings(accText)
+	}
+	usage := res.Usage
+	if usage.TotalTokens == 0 {
+		usage = Usage{
+			PromptTokens:     estimateTokens(len(buildSystemPrompt(m, round, rev, language)) + len(contextText)),
+			CompletionTokens: estimateTokens(len(body)),
+		}
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
+
+	// 追加锚点块（只增不改；rev>0 = 修订版，原稿永久保留，§2 规则 3）
+	anchor := fmt.Sprintf("<!-- at:round=%d speaker=%s role=%s", round, m.ID, personaRole(m.Persona))
+	if rev > 0 {
+		anchor += fmt.Sprintf(" rev=%d", rev)
+	}
+	anchor += " -->\n"
+	appendBoard(s.BoardPath, anchor+body+"\n\n")
+
+	hub.publish("speaker_end", map[string]any{
+		"speaker": m.ID, "usage": usage, "chars": len(body),
+	})
+
+	// usage 累加进 meta（串行更新，§7.2）
+	accumulateUsage(s.Dir, m.ID, usage)
+	return true
+}
+
+// finishAs 会话收尾：更新状态 + meta，写终态事件。
+func finishAs(s *Session, status string, hub *hub) {
+	s.mu.Lock()
+	s.Status = status
+	s.mu.Unlock()
+	hub.publish(status, map[string]any{
+		"session": s.ID,
+		"status":  status,
+		"dir":     s.Dir,
+	})
+	writeMeta(s.Dir, map[string]any{"status": status, "finishedAt": time.Now().Format(time.RFC3339)})
+}
+
+// buildSystemPrompt 人设 + 语言 + 输出说明（§8 提示词外置，M1 内嵌默认）。
+func buildSystemPrompt(m ModelConfig, round, rev int, language string) string {
+	persona := map[string]string{
+		"proposer":    "你是「提案者」：直接给出你的方案或立场，论证具体、可检验。",
+		"reviewer":    "你是「审查者」：你的职责是找茬——指出前述方案的风险、漏洞与反例，必须认真反驳，不要客气。",
+		"synthesizer": "你是「综合者」：综合各方观点，给出最终结论与行动建议。",
+	}[m.Persona]
+	if persona == "" {
+		persona = "你是这场多人讨论的一名成员，请给出你的独立观点。"
+	}
+	out := fmt.Sprintf(
+		"%s\n"+
+			"用%s讨论，语气对等、直接。\n"+
+			"你的正文可以自由使用 Markdown（### 标题、代码围栏、列表都行），\n"+
+			"引擎按机器锚点切分记录，你的排版不会破坏讨论结构。\n",
+		persona, languageName(language))
+	if rev > 0 {
+		out += "这是第二轮：请你认真修订你自己上一版的立场（指出哪里想错了、哪里要坚持），给出修订后的版本。\n"
+	}
+	return out
+}
+
+func languageName(lang string) string {
+	if lang == "en" {
+		return "English"
+	}
+	return "中文"
+}
+
+func personaRole(p string) string {
+	if p == "" {
+		return "member"
+	}
+	return p
+}
+
+func joinStrings(parts []string) string {
+	out := ""
+	for i, p := range parts {
+		if i > 0 && !endsWith(p, "\n") && !endsWith(p, " ") {
+			out += " "
+		}
+		out += p
+	}
+	return out
+}
+
+func endsWith(s, suffix string) bool {
+	return len(s) >= len(suffix) && s[len(s)-len(suffix):] == suffix
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// accumulateUsage meta.json 的 usage 累加（读改写走同一写者通道）。
+func accumulateUsage(dir, modelID string, u Usage) {
+	path := filepath.Join(dir, "meta.json")
+	data, err := os.ReadFile(path)
+	m := map[string]any{}
+	if err == nil {
+		_ = json.Unmarshal(data, &m)
+	}
+	models, _ := m["models"].(map[string]any)
+	if models == nil {
+		models = map[string]any{}
+	}
+	cur, _ := models[modelID].(map[string]any)
+	if cur == nil {
+		cur = map[string]any{}
+	}
+	acc := Usage{
+		PromptTokens:     getInt(cur, "promptTokens") + u.PromptTokens,
+		CompletionTokens: getInt(cur, "completionTokens") + u.CompletionTokens,
+	}
+	acc.TotalTokens = acc.PromptTokens + acc.CompletionTokens
+	models[modelID] = map[string]any{
+		"promptTokens":     acc.PromptTokens,
+		"completionTokens": acc.CompletionTokens,
+		"totalTokens":      acc.TotalTokens,
+	}
+	m["models"] = models
+	total, _ := m["total"].(map[string]any)
+	if total == nil {
+		total = map[string]any{}
+	}
+	tp := getInt(total, "promptTokens") + u.PromptTokens
+	tc := getInt(total, "completionTokens") + u.CompletionTokens
+	m["total"] = map[string]any{
+		"promptTokens":     tp,
+		"completionTokens": tc,
+		"totalTokens":      tp + tc,
+	}
+	writeMeta(dir, m)
+}
+
+func getInt(m map[string]any, key string) int {
+	if v, ok := m[key].(float64); ok {
+		return int(v)
+	}
+	return 0
+}
+

@@ -1,13 +1,20 @@
-/* AIteamwork M0 前端：地基验证 —— 窗口内 fetch 本机 HTTP 并显示返回字符串。
-   M1 起在此骨架上接 SSE 流式与讨论引擎；M2 接停止/导出。 */
+/* AIteamwork M1 前端：模型配置面板 + 接力三栏发言区 + SSE 流式渲染 + 费用估算。
+   事件契约（§7.2）：round_start / speaker_start / delta / reasoning_delta /
+   speaker_end / round_end / final / done / stopped / error，每条带 seq 支持断线续传。 */
 
 "use strict";
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
-  mode: "relay",      // relay | roundtable（M1 接力 / M3 圆桌）
+  config: null,        // {version, settings, models, hasKeys}
   running: false,
+  es: null,            // EventSource
+  sessionId: null,
+  lastSeq: 0,
+  columns: {},         // speakerID -> {root, nameEl, stateEl, reasonEl, bodyEl, done}
+  usage: {},           // speakerID -> {prompt, completion}
+  prices: {},          // speakerID -> {priceIn, priceOut}
 };
 
 /* ---------- 基础工具 ---------- */
@@ -19,37 +26,6 @@ function toast(text, warn = false) {
   el.hidden = false;
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { el.hidden = true; }, 2600);
-}
-
-function addMsg({ who, badge = "", body = "", cls = "" }) {
-  const empty = $("emptyState");
-  if (empty) empty.remove();
-
-  const card = document.createElement("div");
-  card.className = `msg ${cls}`.trim();
-
-  const head = document.createElement("div");
-  head.className = "msg-head";
-  const whoEl = document.createElement("span");
-  whoEl.className = "who";
-  whoEl.textContent = who;
-  head.appendChild(whoEl);
-  if (badge) {
-    const b = document.createElement("span");
-    b.className = "badge";
-    b.textContent = badge;
-    head.appendChild(b);
-  }
-  card.appendChild(head);
-
-  const bodyEl = document.createElement("div");
-  bodyEl.className = "msg-body";
-  bodyEl.textContent = body;
-  card.appendChild(bodyEl);
-
-  $("feed").appendChild(card);
-  card.scrollIntoView({ block: "end" });
-  return bodyEl;
 }
 
 async function api(path, opts = {}) {
@@ -64,49 +40,488 @@ async function api(path, opts = {}) {
   return res.json();
 }
 
-/* ---------- M0 地基验证 ---------- */
+/* ---------- 轻量 Markdown 渲染（先转义，再转结构；无外部依赖） ---------- */
 
-async function runProbe() {
-  const btn = $("btnProbe");
-  btn.disabled = true;
-  btn.textContent = "验证中…";
-  try {
-    const data = await api("/api/hello");
-    addMsg({
-      who: "地基验证",
-      badge: `端口 ${data.port} · v${data.version}`,
-      body: data.message,
-      cls: "ok",
-    });
-    toast("地基验证通过");
-  } catch (err) {
-    addMsg({ who: "地基验证", body: `失败：${err.message}`, cls: "err" });
-    toast("地基验证失败，详见消息卡片", true);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "运行地基验证";
+function renderMarkdown(text) {
+  let s = text
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const blocks = [];
+  s = s.replace(/```([\s\S]*?)```/g, (_, code) => {
+    blocks.push(code.replace(/\n$/, ""));
+    return `\u0000B${blocks.length - 1}\u0000`;
+  });
+  s = s
+    .replace(/^######\s+(.*)$/gm, "<h6>$1</h6>")
+    .replace(/^#####\s+(.*)$/gm, "<h5>$1</h5>")
+    .replace(/^####\s+(.*)$/gm, "<h4>$1</h4>")
+    .replace(/^###\s+(.*)$/gm, "<h3>$1</h3>")
+    .replace(/^##\s+(.*)$/gm, "<h2>$1</h2>")
+    .replace(/^#\s+(.*)$/gm, "<h2>$1</h2>");
+  const lines = s.split("\n");
+  const out = [];
+  let inList = false;
+  for (const line of lines) {
+    const m = line.match(/^\s*[-*]\s+(.*)$/);
+    if (m) {
+      if (!inList) { out.push("<ul>"); inList = true; }
+      out.push(`<li>${m[1]}</li>`);
+      continue;
+    }
+    if (inList) { out.push("</ul>"); inList = false; }
+    out.push(line.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>"));
   }
+  if (inList) out.push("</ul>");
+  s = out.join("\n");
+  s = s.replace(/\u0000B(\d+)\u0000/g, (_, i) => `<pre>${blocks[i]}</pre>`);
+  return s;
+}
+
+/* ---------- 配置面板 ---------- */
+
+const PERSONAS = { proposer: "提案者", reviewer: "审查者", synthesizer: "综合者" };
+const PROVIDERS = ["openai", "anthropic", "gemini"];
+
+function loadConfig() {
+  return api("/api/config").then((cfg) => {
+    state.config = cfg;
+    renderSettings();
+  });
+}
+
+function renderSettings() {
+  const cfg = state.config;
+  $("cfgLanguage").value = cfg.settings.language || "zh";
+  $("cfgTimeout").value = cfg.settings.timeoutSec || 120;
+  $("cfgRevision").checked = !!cfg.settings.enableRevision;
+
+  const box = $("modelCards");
+  box.innerHTML = "";
+  cfg.models.forEach((m, idx) => {
+    box.appendChild(buildModelCard(m, idx, cfg.hasKeys[idx] ?? false));
+  });
+}
+
+function buildModelCard(m, idx, hasKey) {
+  const card = document.createElement("div");
+  card.className = "model-card";
+  card.dataset.idx = idx;
+
+  const head = document.createElement("div");
+  head.className = "mc-head";
+  const idxEl = document.createElement("span");
+  idxEl.className = "mc-idx";
+  idxEl.textContent = `#${idx + 1} ${PERSONAS[m.persona] || "成员"}`;
+  const keyBadge = document.createElement("span");
+  keyBadge.className = "badge";
+  keyBadge.textContent = hasKey ? "Key 已配" : "Key 未配";
+  keyBadge.classList.toggle("ok", hasKey);
+  const delBtn = document.createElement("button");
+  delBtn.className = "ghost sm";
+  delBtn.textContent = "移除";
+  delBtn.disabled = cfg_modelCount() <= 2;
+  delBtn.addEventListener("click", () => {
+    if (cfg_modelCount() <= 2) return;
+    state.config.models.splice(idx, 1);
+    renderSettings();
+  });
+  head.append(idxEl, keyBadge, delBtn);
+  card.appendChild(head);
+
+  card.appendChild(field("名称", textInput(m.name, (v) => m.name = v)));
+
+  const row1 = document.createElement("div");
+  row1.className = "field-row";
+  row1.append(
+    field("Provider", selectInput(m.provider, PROVIDERS, (v) => m.provider = v)),
+    field("人设", selectInput(m.persona, Object.keys(PERSONAS), (v) => m.persona = v)),
+  );
+  card.appendChild(row1);
+
+  card.appendChild(field("BaseURL", textInput(m.baseUrl, (v) => m.baseUrl = v)));
+  card.appendChild(field("模型", textInput(m.model, (v) => m.model = v)));
+
+  const row2 = document.createElement("div");
+  row2.className = "field-row";
+  row2.append(
+    field("输入价(元/百万)", numInput(m.priceIn, (v) => m.priceIn = v)),
+    field("输出价(元/百万)", numInput(m.priceOut, (v) => m.priceOut = v)),
+  );
+  card.appendChild(row2);
+
+  const keyRow = document.createElement("div");
+  keyRow.className = "key-row";
+  const keyInput = document.createElement("input");
+  keyInput.type = "password";
+  keyInput.placeholder = hasKey ? `已保存（${m.keyRef}），留空则不修改` : `填入 ${m.keyRef} 的 API Key`;
+  const saveKeyBtn = document.createElement("button");
+  saveKeyBtn.className = "ghost sm";
+  saveKeyBtn.textContent = "保存 Key";
+  saveKeyBtn.addEventListener("click", async () => {
+    const key = keyInput.value.trim();
+    if (!key) { toast("Key 不能为空", true); return; }
+    saveKeyBtn.disabled = true;
+    try {
+      const r = await api("/api/keys", {
+        method: "POST",
+        body: JSON.stringify({ keyRef: m.keyRef, key }),
+      });
+      keyInput.value = "";
+      keyBadge.textContent = "Key 已配";
+      keyBadge.classList.add("ok");
+      state.config.hasKeys[idx] = true;
+      toast(`Key 已保存（${r.masked}）`);
+    } catch (err) {
+      toast("Key 保存失败：" + err.message, true);
+    } finally {
+      saveKeyBtn.disabled = false;
+    }
+  });
+  const testBtn = document.createElement("button");
+  testBtn.className = "ghost sm";
+  testBtn.textContent = "测试连通";
+  testBtn.addEventListener("click", async () => {
+    if (!state.config.hasKeys[idx]) { toast("先保存 Key 再测试", true); return; }
+    testBtn.disabled = true;
+    testBtn.textContent = "测试中…";
+    try {
+      const r = await api("/api/models/test", {
+        method: "POST",
+        body: JSON.stringify({ id: m.id }),
+      });
+      toast(r.ok ? `连通正常：${r.reply}（${r.ms}ms，${r.usage.totalTokens} tokens）`
+                : `连通失败：${r.error}`, !r.ok);
+    } catch (err) {
+      toast("测试失败：" + err.message, true);
+    } finally {
+      testBtn.disabled = false;
+      testBtn.textContent = "测试连通";
+    }
+  });
+  keyRow.append(keyInput, saveKeyBtn, testBtn);
+  card.appendChild(keyRow);
+  return card;
+}
+
+function cfg_modelCount() { return state.config.models.length; }
+
+function field(label, input) {
+  const f = document.createElement("label");
+  f.className = "field";
+  const lab = document.createElement("span");
+  lab.className = "field-lab";
+  lab.textContent = label;
+  f.append(lab, input);
+  return f;
+}
+
+function textInput(val, onInput) {
+  const i = document.createElement("input");
+  i.type = "text"; i.value = val || "";
+  i.addEventListener("input", () => onInput(i.value));
+  return i;
+}
+
+function numInput(val, onInput) {
+  const i = document.createElement("input");
+  i.type = "number"; i.value = val ?? 0; i.step = "0.1"; i.min = "0";
+  i.addEventListener("input", () => onInput(parseFloat(i.value) || 0));
+  return i;
+}
+
+function selectInput(val, options, onChange) {
+  const s = document.createElement("select");
+  for (const o of options) {
+    const opt = document.createElement("option");
+    opt.value = o; opt.textContent = o;
+    if (o === val) opt.selected = true;
+    s.appendChild(opt);
+  }
+  s.addEventListener("change", () => onChange(s.value));
+  return s;
+}
+
+async function saveConfig() {
+  const cfg = state.config;
+  cfg.settings.language = $("cfgLanguage").value;
+  cfg.settings.timeoutSec = parseInt($("cfgTimeout").value, 10) || 120;
+  cfg.settings.enableRevision = $("cfgRevision").checked;
+  try {
+    await api("/api/config", { method: "POST", body: JSON.stringify(cfg) });
+    $("cfgSavedHint").textContent = "已保存 " + new Date().toLocaleTimeString();
+    toast("配置已保存");
+  } catch (err) {
+    toast("保存失败：" + err.message, true);
+  }
+}
+
+function addModel() {
+  if (state.config.models.length >= 6) { toast("最多 6 个模型", true); return; }
+  const n = state.config.models.length + 1;
+  state.config.models.push({
+    id: `model-${n}-${Date.now().toString(36)}`,
+    name: `模型${n}`,
+    provider: "openai",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    keyRef: `model-${n}`,
+    persona: "member",
+    temp: 0.7,
+    priceIn: 2, priceOut: 8,
+  });
+  state.config.hasKeys.push(false);
+  renderSettings();
+}
+
+/* ---------- 接力运行：SSE 三栏渲染 ---------- */
+
+async function startDebate() {
+  const question = $("question").value.trim();
+  if (!question) return;
+  if (state.running) return;
+
+  // 本地先保存配置，保证服务端用的是最新设置
+  const cfg = state.config;
+  cfg.settings.language = $("cfgLanguage").value;
+  cfg.settings.timeoutSec = parseInt($("cfgTimeout").value, 10) || 120;
+  cfg.settings.enableRevision = $("cfgRevision").checked;
+  try {
+    await api("/api/config", { method: "POST", body: JSON.stringify(cfg) });
+  } catch (err) {
+    toast("配置保存失败：" + err.message, true);
+    return;
+  }
+
+  $("btnSend").disabled = true;
+  try {
+    const r = await api("/api/debate/start", {
+      method: "POST",
+      body: JSON.stringify({ question }),
+    });
+    resetBoard();
+    state.sessionId = r.sessionID;
+    state.running = true;
+    $("btnSend").hidden = true;
+    $("btnStop").hidden = false;
+    openStream();
+    toast("接力已开始");
+  } catch (err) {
+    $("btnSend").disabled = false;
+    toast("启动失败：" + err.message, true);
+  }
+}
+
+async function stopDebate() {
+  if (!state.sessionId) return;
+  try {
+    await api("/api/debate/stop", {
+      method: "POST",
+      body: JSON.stringify({ sessionID: state.sessionId }),
+    });
+    toast("已请求停止");
+  } catch (err) {
+    toast("停止失败：" + err.message, true);
+  }
+}
+
+function openStream() {
+  const es = new EventSource(`/api/stream?sid=${encodeURIComponent(state.sessionId)}&since=${state.lastSeq}`);
+  state.es = es;
+  es.onmessage = (ev) => {
+    let e;
+    try { e = JSON.parse(ev.data); } catch { return; }
+    if (e.seq > state.lastSeq) state.lastSeq = e.seq;
+    handleEvent(e);
+  };
+  es.onerror = () => {
+    // EventSource 自动重连会带 since 续传；终态由 handleEvent 关闭
+  };
+}
+
+function closeStream() {
+  if (state.es) { state.es.close(); state.es = null; }
+}
+
+function handleEvent(e) {
+  const d = e.data || {};
+  switch (e.type) {
+    case "round_start":
+      showRoundBanner(`第 ${d.round} 轮开始 · ${(d.speakers || []).join(" → ")}`);
+      break;
+    case "speaker_start":
+      ensureColumn(d.speaker, d.name, d.round, d.rev);
+      setActive(d.speaker, true);
+      break;
+    case "delta":
+      appendBody(d.speaker, d.text);
+      break;
+    case "reasoning_delta":
+      appendReason(d.speaker, d.reasoning);
+      break;
+    case "speaker_end":
+      setActive(d.speaker, false);
+      markDone(d.speaker, d.usage, d.chars);
+      break;
+    case "round_end":
+      showRoundBanner(`第 ${d.round} 轮结束`);
+      break;
+    case "final":
+      showRoundBanner(`综合结论：${d.speaker}`);
+      break;
+    case "done":
+    case "stopped":
+    case "error": {
+      const msg = e.type === "done" ? "讨论完成"
+                : e.type === "stopped" ? "已停止" : `出错：${d.message || ""}`;
+      showRoundBanner(msg);
+      toast(msg, e.type === "error");
+      finishRun(e.type);
+      break;
+    }
+  }
+}
+
+function finishRun(status) {
+  closeStream();
+  state.running = false;
+  state.sessionId = null;
+  $("btnSend").hidden = false;
+  $("btnStop").hidden = true;
+  $("btnSend").disabled = false;
+  Object.values(state.columns).forEach((c) => {
+    if (status !== "error" && !c.done) {
+      c.stateEl.textContent = "未发言";
+    }
+  });
+}
+
+function resetBoard() {
+  $("emptyState").hidden = true;
+  $("columns").innerHTML = "";
+  state.columns = {};
+  state.usage = {};
+  state.lastSeq = 0;
+  $("roundBanner").hidden = true;
+  $("costBar").hidden = true;
+  updateCost();
+}
+
+function showRoundBanner(text) {
+  const b = $("roundBanner");
+  b.textContent = text;
+  b.hidden = false;
+}
+
+function ensureColumn(speaker, name, round, rev) {
+  if (state.columns[speaker]) return state.columns[speaker];
+  $("emptyState").hidden = true;
+  const root = document.createElement("div");
+  root.className = "column";
+
+  const head = document.createElement("div");
+  head.className = "col-head";
+  const nameEl = document.createElement("span");
+  nameEl.className = "col-name";
+  nameEl.textContent = name || speaker;
+  const stateEl = document.createElement("span");
+  stateEl.className = "col-state";
+  stateEl.textContent = "思考中…";
+  head.append(nameEl, stateEl);
+  root.appendChild(head);
+
+  const reasonEl = document.createElement("div");
+  reasonEl.className = "col-reason";
+  reasonEl.hidden = true;
+  root.appendChild(reasonEl);
+
+  const bodyEl = document.createElement("div");
+  bodyEl.className = "col-body";
+  root.appendChild(bodyEl);
+
+  $("columns").appendChild(root);
+  const col = { root, nameEl, stateEl, reasonEl, bodyEl, done: false,
+                text: "", reason: "" };
+  state.columns[speaker] = col;
+  if (rev > 0) stateEl.textContent = `第 ${round} 轮 · 修订版`;
+  else if (round > 1) stateEl.textContent = `第 ${round} 轮`;
+  return col;
+}
+
+function setActive(speaker, active) {
+  const c = state.columns[speaker];
+  if (!c) return;
+  c.root.classList.toggle("active", active);
+  if (!c.done) c.stateEl.textContent = active ? "思考中…" : "发言中…";
+}
+
+function appendBody(speaker, text) {
+  const c = state.columns[speaker];
+  if (!c) return;
+  c.text += text;
+  c.bodyEl.innerHTML = renderMarkdown(c.text);
+  c.root.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+function appendReason(speaker, text) {
+  const c = state.columns[speaker];
+  if (!c) return;
+  c.reason += text;
+  c.reasonEl.hidden = false;
+  c.reasonEl.textContent = c.reason;
+}
+
+function markDone(speaker, usage, chars) {
+  const c = state.columns[speaker];
+  if (!c) return;
+  c.done = true;
+  c.root.classList.remove("active");
+  c.stateEl.textContent = chars ? `完成 · ${chars} 字` : "完成";
+  if (usage) {
+    state.usage[speaker] = {
+      prompt: usage.promptTokens || 0,
+      completion: usage.completionTokens || 0,
+    };
+    updateCost();
+  }
+}
+
+/* ---------- 费用估算（usage × 单价） ---------- */
+
+function updateCost() {
+  let prompt = 0, completion = 0, cost = 0;
+  for (const [sid, u] of Object.entries(state.usage)) {
+    prompt += u.prompt;
+    completion += u.completion;
+    const m = (state.config?.models || []).find((x) => x.id === sid);
+    if (m) {
+      cost += u.prompt / 1e6 * (m.priceIn || 0) + u.completion / 1e6 * (m.priceOut || 0);
+    }
+  }
+  $("costBar").hidden = prompt + completion === 0;
+  $("tokenText").textContent = `${prompt + completion} tokens（入 ${prompt} / 出 ${completion}）`;
+  $("costText").textContent = `本场消耗 ¥${cost.toFixed(4)}`;
 }
 
 /* ---------- 交互绑定 ---------- */
 
 function bindUI() {
-  $("btnProbe").addEventListener("click", runProbe);
+  $("btnSettings").addEventListener("click", () => { $("settings").hidden = false; });
+  $("btnSettingsClose").addEventListener("click", () => { $("settings").hidden = true; });
+  $("btnSaveConfig").addEventListener("click", saveConfig);
+  $("btnAddModel").addEventListener("click", addModel);
 
-  // 模式切换（M1/M3 才真正生效，M0 只记录选择）
   document.querySelectorAll("#modeTabs .tab").forEach((tab) => {
     tab.addEventListener("click", () => {
       document.querySelectorAll("#modeTabs .tab").forEach((t) => t.classList.remove("active"));
       tab.classList.add("active");
-      state.mode = tab.dataset.mode;
-      toast(`模式：${state.mode === "relay" ? "接力" : "圆桌"}（M1/M3 生效）`);
+      if (tab.dataset.mode !== "relay") {
+        toast("圆桌模式 M3 开发中，当前为接力", true);
+      }
     });
   });
 
-  // 输入框：有内容才可开始（M1 接真实讨论）
   const q = $("question");
   q.addEventListener("input", () => {
-    $("btnSend").disabled = q.value.trim().length === 0;
+    $("btnSend").disabled = q.value.trim().length === 0 || state.running;
     q.style.height = "auto";
     q.style.height = Math.min(q.scrollHeight, 160) + "px";
   });
@@ -116,18 +531,12 @@ function bindUI() {
       if (!$("btnSend").disabled) $("btnSend").click();
     }
   });
-
-  // M0：发送按钮 = 地基验证（讨论引擎 M1 接入）
-  $("btnSend").addEventListener("click", () => {
-    if (state.running) return;
-    if (q.value.trim()) runProbe();
-  });
-
-  // 占位：M1 配置面板
-  $("btnSettings").addEventListener("click", () => toast("模型配置面板在 M1 交付"));
+  $("btnSend").addEventListener("click", startDebate);
+  $("btnStop").addEventListener("click", stopDebate);
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   $("ver").textContent = "v" + (window.AITEAMWORK_VERSION || "0.1.0");
   bindUI();
+  loadConfig().catch((err) => toast("配置加载失败：" + err.message, true));
 });

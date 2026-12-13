@@ -16,31 +16,63 @@
     </div>
     <nav class="tabs" id="modeTabs">
       <button class="tab active" data-mode="relay">接力</button>
-      <button class="tab" data-mode="roundtable">圆桌</button>
+      <button class="tab" data-mode="roundtable" title="M3 开发中">圆桌</button>
     </nav>
     <div class="spacer"></div>
-    <button class="ghost" id="btnSettings" title="模型配置（M1）">⚙ 配置</button>
+    <button class="ghost" id="btnSettings" title="模型与讨论配置">⚙ 配置</button>
   </header>
 
   <main id="stage">
-    <div id="feed" class="feed">
+    <div id="board">
+      <div class="round-banner" id="roundBanner" hidden></div>
+      <div id="columns" class="columns"></div>
       <div class="empty" id="emptyState">
         <div class="empty-icon">✦</div>
-        <p>输入问题，多个模型开始讨论</p>
-        <p class="hint">M0 地基验证 —— 下面按钮会请求本机 HTTP 并显示返回字符串</p>
-        <button class="primary" id="btnProbe">运行地基验证</button>
+        <p>提出一个问题，多个模型接力讨论直到共识</p>
+        <p class="hint">先点右上角「配置」填好至少 2 个模型的 API Key，然后在此提问</p>
       </div>
     </div>
 
-    <aside id="ledger" class="ledger collapsed" hidden>
-      <h3>争议台账</h3>
-      <div id="ledgerBody" class="ledger-body"><p class="muted">（M3 圆桌启用）</p></div>
+    <aside id="settings" class="drawer" hidden>
+      <div class="drawer-head">
+        <h3>模型配置</h3>
+        <button class="ghost" id="btnSettingsClose">✕</button>
+      </div>
+      <div class="drawer-body">
+        <div class="drawer-sec">
+          <h4>讨论设置</h4>
+          <div class="field-row">
+            <label>讨论语言
+              <select id="cfgLanguage">
+                <option value="zh">中文</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+            <label>单次发言超时（秒）
+              <input type="number" id="cfgTimeout" min="10" max="600" step="10">
+            </label>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="cfgRevision"> 启用第 2 轮修订（前 N-1 位修订自己上一版，末位出结论）
+          </label>
+        </div>
+
+        <div class="drawer-sec">
+          <h4>模型列表（2–6 个，按顺序接力发言）</h4>
+          <div id="modelCards" class="model-cards"></div>
+          <button class="ghost" id="btnAddModel">＋ 添加模型</button>
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <span class="hint" id="cfgSavedHint"></span>
+        <button class="primary" id="btnSaveConfig">保存配置</button>
+      </div>
     </aside>
   </main>
 
   <footer id="composer">
     <div class="cost" id="costBar" hidden>
-      <span id="costText">本场预计 ¥0.00</span>
+      <span id="costText">本场消耗 ¥0.00</span>
       <span class="tokens" id="tokenText">0 tokens</span>
     </div>
     <div class="input-row">
