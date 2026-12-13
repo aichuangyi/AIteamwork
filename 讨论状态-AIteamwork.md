@@ -29,7 +29,8 @@
 - [x] 审核 pi 的 v1.0 定稿（17 条全部落实；新提 3 条实质 + 8 条一致性）
 - [x] 审核 pi 的 M1（v0.2.0，提交 6006ede）：build/vet/test 全绿，7 条验收链实测通过，检出 2 个 P1 + 6 个 P2 + 4 个 P3
 - [x] 审核 pi 的修复提交 a0674db：2 个 P1 均修好、5/6 个 P2 修好、4 个 P3 全修；新检出 B1(P1) + B2/B3(P2) + B4-B6(P3)
-- [ ] pi 修完 B1（finishAs 抹 meta 字段）、B2（闸位泄漏）、B3（跨会话事件重放）后可开 M2
+- [x] 审核 9f7135f（B1–B6 修复）与 M2（a912bb3 + 441e9a1）：B1/B2/B3 实测闭环，B4–B6 代码到位；M2 后端三项验收实测通过
+- [ ] pi 修 UI 两处（app.js:408 多余 `}`、setActive 缺 const c）并重出 0.3.0 exe，然后把 node --check 加进门禁
 
 ### 未解决项与下一步
 - 待用户拍板：栈是否 Go+WebView2（推荐）、首版做接力还是直接圆桌（推荐先接力）、轮内并行是否接受（推荐接受）。
@@ -43,6 +44,9 @@
 - 【a0674db 复验证据】临时副本探针：① meta 三次整写后合法且保留最后一次；② hub 2005 条 seq 唯一递增，log 裁到 2000 不影响，since=2001 首条 2002；③ 会话后 /api/session/{id}/board 返回 200 且内容正确，/api/sessions 返回 [] 非 null；④ MaxRounds=5 时仍为 6 段，第 5 次请求含 V4 不含 V1（修订上下文未回归）。
 - 【a0674db 新缺陷】B1≫ finishAs 用只含 status/finishedAt 的新 map 整写 meta.json，实测终态后文件仅剩这两字段，/api/sessions 显示 question:'' mode:'' total:null（P1-1 修好后才暴露的覆盖问题）；B2≫ startRelay 抢到 relaySlot 后 MkdirAll/WriteFile 失败不释放，实测后续会话全被拒（闸位泄漏）；B3≫ globalHub.log 不按会话清空，实测第二场 since=0 补发 26 条中 13 条属第一场；B4≫ app.js reconnects 每次 openStream 归零，5 次上限失效；B5≫ config 注‘MaxRounds 暂不生效’不实，runRelay 用 MaxRounds>=2 把守第 2 轮（实测 0 → 3 段）；B6≫ 窗口模式下 /api/quit 无人接收，退出按钮无效。
 - 【M1 工程判定】功能验收 5 条通过（骨架/配置面板/Adapter+连通测试/接力 1 轮/配置持久），工程验收不通过：2 个 P1 数据/续传缺陷。GUI 窗口与三栏渲染未做视觉实测，需用户双击 dist\aiteamwork.exe 亲眼确认一次。
+- 【M2 审核实测】B1 ✓ 终态 meta.json 保留 question/mode/models/total/status；B3 ✓ 第二场 since=0 补发 30 条、0 条属第一场；停止 ✓ 终态 stopped、请求数 2 停住不增、黑板保留 1 段；导出 ✓ paste 剥锚点+剥 verdict 围栏+保留正文 json 示例+只取最新立场+含问题与三方，full 保留修订轨迹；会话目录 3 件齐全；21 单测全过、gofmt/vet/build 干净。
+- 【M2 阻断缺陷】P0≫ `ui/app.js:408` 多一个 `}`，`node --check` 报 SyntaxError，整页 JS 不执行（删该行后语法即通过，确认仅此一处）；P1≫ setActive 第 464 行 `if (!c)` 但 `const c = state.columns[speaker]` 已被删，修好语法后每次发言都会抛 ReferenceError；P2≫ `dist/aiteamwork.exe` 仍是 09:54 的 0.2.0 构建（二进制中 0.3.0 出现 0 次、0.2.0 出现 2 次），M2 产物未重出；P3≫ paste 导出标题用内部 id（model-2）而非显示名（审查者）。
+- 【自纠】上一轮探针把两条 paste 断言写错（model-2 未修订，其初版就是最新立场；model-1 正文 json 示例随初版被修订取代，本不应出现在 paste），已重写探针复测通过，不计入缺陷。
 
 ### 工具使用与问题反馈
 - 无阻塞。

@@ -377,7 +377,7 @@ func newMux(port int) *http.ServeMux {
 			text = buildFullExport(string(boardData))
 			_ = os.WriteFile(filepath.Join(dir, "export-full.md"), []byte(text), 0o644)
 		} else {
-			text = buildPasteExport(asString(meta["question"]), parseBoard(string(boardData)))
+			text = buildPasteExport(asString(meta["question"]), parseBoard(string(boardData)), loadModelNames())
 			_ = os.WriteFile(filepath.Join(dir, "export-paste.md"), []byte(text), 0o644)
 		}
 		writeJSON(w, map[string]any{"text": text})

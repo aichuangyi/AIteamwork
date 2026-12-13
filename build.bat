@@ -13,6 +13,19 @@ if errorlevel 1 (
 
 if not exist "dist" mkdir "dist"
 
+REM Syntax gate: a JS syntax error kills the whole UI (Go tests cannot catch it).
+where node >nul 2>&1
+if not errorlevel 1 (
+    node --check ui\app.js
+    if errorlevel 1 (
+        echo [ERROR] ui/app.js syntax check failed
+        pause
+        exit /b 1
+    )
+) else (
+    echo [WARN] node not found, skipped ui/app.js syntax check
+)
+
 echo Building dist\aiteamwork.exe ...
 set GOOS=windows
 set GOARCH=amd64

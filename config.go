@@ -116,3 +116,21 @@ func saveConfig(cfg *AppConfig) error {
 	data = append(data, '\n')
 	return os.WriteFile(configPath(), data, 0o644)
 }
+
+// loadModelNames 读 config.json 的 id→显示名映射（导出标题用，P3）。
+// 只读不落盘：导出是只读操作，文件缺失/损坏时返回空 map（标题回退内部 id）。
+func loadModelNames() map[string]string {
+	names := map[string]string{}
+	data, err := os.ReadFile(configPath())
+	if err != nil {
+		return names
+	}
+	var cfg AppConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return names
+	}
+	for _, m := range cfg.Models {
+		names[m.ID] = m.Name
+	}
+	return names
+}

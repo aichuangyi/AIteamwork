@@ -140,20 +140,32 @@ func TestBuildRelayContextPicksNewestByRoundThenRev(t *testing.T) {
 }
 
 // M2 导出：可粘贴格式必须剥掉机器锚点与表态围栏，但保留正文里的 json 示例。
+// P3：标题用显示名（id→name 映射），缺失回退 id。
 func TestBuildPasteExportStripsAnchorsAndVerdict(t *testing.T) {
 	speeches := []Speech{
 		{Round: 1, Speaker: "modelA", Body: "我的方案如下：\n\n```json\n{\"example\": true}\n```\n\n注意这是正文示例。"},
 		{Round: 1, Speaker: "modelB", Body: "反对。理由：\n\n<!-- 这是正文里的注释，不是锚点 -->"},
 	}
-	got := buildPasteExport("问题X", speeches)
+	got := buildPasteExport("问题X", speeches, map[string]string{"modelA": "提案者", "modelB": "审查者"})
 	if strings.Contains(got, "<!-- at:") {
 		t.Fatalf("可粘贴版残留机器锚点: %s", got)
 	}
 	if !strings.Contains(got, "```json\n{\"example\": true}\n```") {
 		t.Fatalf("正文里的 json 示例被误剥（只能剥 aiteamwork-verdict 专用围栏）: %s", got)
 	}
-	if !strings.Contains(got, "问题X") || !strings.Contains(got, "## modelA") || !strings.Contains(got, "## modelB") {
-		t.Fatalf("可粘贴版缺问题或立场段: %s", got)
+	if !strings.Contains(got, "问题X") || !strings.Contains(got, "## 提案者") || !strings.Contains(got, "## 审查者") {
+		t.Fatalf("可粘贴版缺问题或立场段（标题应为显示名）: %s", got)
+	}
+	if strings.Contains(got, "## modelA") || strings.Contains(got, "## modelB") {
+		t.Fatalf("P3：标题不应出现内部 id: %s", got)
+	}
+}
+
+// P3：names 缺失时回退 id，不至于出现空标题。
+func TestBuildPasteExportFallsBackToID(t *testing.T) {
+	got := buildPasteExport("Q", []Speech{{Round: 1, Speaker: "solo", Body: "正文"}}, nil)
+	if !strings.Contains(got, "## solo") {
+		t.Fatalf("names 缺失应回退 id: %s", got)
 	}
 }
 

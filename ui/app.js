@@ -405,7 +405,6 @@ function finishRun(status) {
     }
   });
 }
-}
 
 function resetBoard() {
   $("emptyState").hidden = true;
@@ -461,6 +460,7 @@ function ensureColumn(speaker, name, round, rev) {
 }
 
 function setActive(speaker, active) {
+  const c = state.columns[speaker];
   if (!c) return;
   c.root.classList.toggle("active", active);
   if (!c.done) c.stateEl.textContent = active ? "思考中…" : "发言中…";

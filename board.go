@@ -166,7 +166,9 @@ func stripForExport(s string) string {
 
 // buildPasteExport 可粘贴格式：问题 + 各模型最终立场 + 结论。
 // 立场取每 speaker 的最新版本（round 大者优先，同 round 取 rev 大者）。
-func buildPasteExport(question string, speeches []Speech) string {
+// names：id→显示名映射（config.json），导出标题用显示名而非内部 id——
+// 这个格式的主要用途是贴给外部 AI，id 对面看不懂。
+func buildPasteExport(question string, speeches []Speech, names map[string]string) string {
 	var b strings.Builder
 	b.WriteString("# 问题\n\n" + question + "\n\n")
 	latest := map[string][2]int{}
@@ -180,10 +182,18 @@ func buildPasteExport(question string, speeches []Speech) string {
 		if [2]int{s.Round, s.Rev} != latest[s.Speaker] {
 			continue
 		}
-		title := fmt.Sprintf("## %s（第 %d 轮%s）\n\n", s.Speaker, s.Round, revNote(s.Rev))
+		title := fmt.Sprintf("## %s（第 %d 轮%s）\n\n", displayName(s.Speaker, names), s.Round, revNote(s.Rev))
 		b.WriteString(title + stripForExport(s.Body) + "\n\n")
 	}
 	return b.String()
+}
+
+// displayName 优先显示名，缺失回退内部 id（配置外的 speaker 不至于变空白标题）。
+func displayName(speaker string, names map[string]string) string {
+	if n, ok := names[speaker]; ok && n != "" {
+		return n
+	}
+	return speaker
 }
 
 func revNote(rev int) string {
