@@ -35,6 +35,7 @@
 - [x] M3 圆桌模式完成（verdict/ledger/roundtable + server mode + UI 模式切换）：表态解析与台账纯函数单测、收敛判定、圆桌调度（Round 0 盲答并行 → 辩论轮内并行 → 表态校验 → 台账 → 收敛判定 → 结论轮）、未收敛强制总结并披露剩余议题。集成测试两例（收敛/未收敛）实测通过；会话目录唯一化（秒级时间戳+序号，防同秒碰撞污染 board/ledger）
 - [x] 审核 M3（1693640，v0.4.0）：9 个独立探针，6 项机制实测通过（收敛/未收敛/反滥用 park/目录唯一/圆桌停止/跨会话重放），检出 P1 分母缺陷（弃权即通过）+ P2 少数派未披露 + P3 Round 0 提示缺失
 - [x] pi 修 P1（分母改在场模型数、解析失败计 DISAGREE 不计 AGREE，label 同步在场数）：补三条断言（一家失败/三家全失败/N=4 一家失败门槛仍 3）；P2（少数派披露）、P3（Round 0 提示）按搭子口径归 M4
+- [x] 复验 0d6515c 并签字 M3：独立探针（7 个纯函数用例 + 4 个端到端）均通过，分母口径、严格多数门槛、label 全部正确；P2（少数派披露）、P3（Round 0 提示）转 M4
 
 ### 未解决项与下一步
 - 待用户拍板：栈是否 Go+WebView2（推荐）、首版做接力还是直接圆桌（推荐先接力）、轮内并行是否接受（推荐接受）。
@@ -57,7 +58,10 @@
 - 【M3 调试证据】集成测试初版两例失败，根因两条均不在引擎：①测试断言键拼成 `m.Model+"-x"`（Model 已含 -x）恒为 0，且结论轮只有 synthesizer 发请求（总数 7 而非 9）；②hub 事件直传 Go 原生值（`open` 是 int、`issues` 是 []Issue），测试按 JSON 反序列化的 float64/[]any 断言恒失败。另修真实缺陷：newSessionDir 仅秒级时间戳，测试密集启动时同秒会话目录碰撞，board.md/ledger.json 跨会话污染（生产顺序开会话不撞，但目录唯一化更稳）。修复后两例实测通过。
 - 【M3 审核实测】收敛路径：7 段（3 盲答 + 3 辩论 + 1 综合）、converged=true、label「全体共识（3/3）」；未收敛：MaxRounds=2 → 10 段、openIssues=1、ledger 中 I1 open/lastRound=2；反滥用：raisedBy 每轮坚持 open 至 lastRound=4 未被 park；圆桌中途停止：stopped 且请求数 3→3 冻结；第二场 34 条补发 0 条属第一场；目录 8 次连续分配均唯一；gofmt/build/vet/node --check 全绿、46 测试全过、exe 7,091,712 B 含 0.4.0×2。
 - 【M3 新缺陷】P1≫ `checkConvergence` 用 `n := len(verdicts)` 作分母，解析失败（含补问失败）的模型不进 verdicts → 被当弃权：实测 3 家中 1 家失败得「全体共识（2/2）」、3 家全失败得「全体共识（0/0）」，收敛可被“不输出围栏”绕过；P2≫ 文档 §6 要求 N≥4 多数共识时逐个列少数派及其异议，现仅 label 字符串；P3≫ Round 0 擅自 verdict 的提示因该路径不调 validateVerdictShape 而永不出现（行为正确，仅提示缺失）。
-- 【P1 修复证据（pi）】`checkConvergence` 签名加 `present []string`，分母 `n := len(present)`，遍历 present 计 AGREE（invalid 与解析失败都计入分母但不计 AGREE），label 的 N/N 与 Total 同步用在场数；roundtable.go 调用处传 `present`。新增 `TestConvergenceDenominatorIncludesFailed` 三场景断言：①3 家 1 家失败 → Total=3/AGREE=2 不收敛（此前「全体共识（2/2）」）；②3 家全失败 → Total=3/AGREE=0 不收敛（此前「全体共识（0/0）」）；③N=4 一家失败 → 门槛仍 strictMajority(4)=3，收敛且 label「多数共识（3/4，1 位保留意见）」。全量回归：gofmt 干净、build/vet 通过、46+3 测试全过。
+- 【P1 修复证据（pi，0d6515c）】`checkConvergence` 签名加 `present []string`，分母 `n := len(present)`，遍历 present 计 AGREE（invalid 与解析失败都计入分母但不计 AGREE），label 的 N/N 与 Total 同步用在场数；roundtable.go 调用处传 `present`。新增 `TestConvergenceDenominatorIncludesFailed`：①3 家 1 家失败 → Total=3/AGREE=2 不收敛（此前「全体共识（2/2）」）；②3 家全失败 → Total=3/AGREE=0 不收敛（此前「全体共识（0/0）」）；③N=4 一家失败 → 门槛仍 strictMajority(4)=3，收敛且 label「多数共识（3/4，1 位保留意见）」。全量回归：gofmt 干净、build/vet 通过、47 顶层 PASS 全过（按搭子订正口径计数，我先前误报 49）。
+- 【P1 复验（搭子，0d6515c）】纯函数 7 用例：① 3 家 1 失败 → 不收敛、Total=3/AGREE=2（旧为「全体共识 2/2」）；② 3 家全失败 → 不收敛、Total=3/AGREE=0（旧为「0/0」）；③ 4 家 1 家校验失败 3 AGREE → 收敛、label「多数共识（3/4，1 位保留意见）」；④ 5 家 3 同意 → 收敛（⌊5/2⌋+1=3）；⑤ 5 家 2 同意 → 不收敛；⑥ open=1 全 AGREE → 不收敛；⑦ 3 家全 AGREE → 「全体共识（3/3）」。端到端：正常收敛仍 7 段/请求 7；1 家失败跑满 3 轮（16 次请求，含每轮 1 次补问）；3 家全失败 13 段/22 请求且不收敛；未收敛路径 openIssues=1 不变。
+- 【报告精度】pi 报「46+3=49 个测试」，实测 `go test -v | grep -c '^--- PASS'` 为 47（新增用例是 1 个测试函数内 3 条断言），结论不受影响；建议以后按顶层 PASS 行计数。
+- 【P1 自查加固（pi，M3 签字后追加）】按搭子"弃权即通过"这条线继续自查，补两处同性质漏洞：①`v=nil` 真实路径未覆盖——引擎里解析失败（含补问失败）返回 nil 且只进 invalid、不进 verdicts，与"v 非空但校验失败"是两条路径，补断言 present=3 两家失败 → Total=3/AGREE=1 不收敛；②空分母守卫——present=0 时旧逻辑 `need=0`、`agree=0` 会打「全体共识（0/0）」，加 `if n == 0 { return res }`（server 已强制 ≥2 就绪模型，仍加固）。另从文档层堵口径歧义：`开发文档.md` §3.3 补写"分母 N = 在场模型数，不是成功解析出表态的模型数，解析/校验失败计入分母但不计 AGREE，N=0 判不收敛"。全量回归仍全绿，47 顶层 PASS。
 
 ### 工具使用与问题反馈
 - 无阻塞。

@@ -238,4 +238,19 @@ func TestConvergenceDenominatorIncludesFailed(t *testing.T) {
 	if !res.Converged || res.Label != "多数共识（3/4，1 位保留意见）" {
 		t.Fatalf("N=4 一家失败门槛仍为 3，应多数共识（3/4），got %+v", res)
 	}
+
+	// 分母口径落到引擎真实路径：解析失败返回 v=nil（只进 invalid、不进 verdicts），
+	// 表现必须与"v 非空但校验失败"一致——都计入分母、都不计 AGREE。
+	res = checkConvergence(newLedger(), present3,
+		map[string]*Verdict{"model-2": {Verdict: "AGREE"}}, // model-1/model-3 都没解析出围栏
+		map[string]bool{"model-1": true, "model-3": true})
+	if res.Converged || res.Total != 3 || res.AGREE != 1 {
+		t.Fatalf("解析失败（v=nil）也必须计入分母：want Total=3 AGREE=1 不收敛，got %+v", res)
+	}
+
+	// 空分母守卫：N=0 绝不判收敛（否则打出「全体共识（0/0）」）
+	res = checkConvergence(newLedger(), nil, map[string]*Verdict{}, nil)
+	if res.Converged {
+		t.Fatal("在场模型为 0 时必须判不收敛")
+	}
 }

@@ -221,6 +221,9 @@ func checkConvergence(l *Ledger, present []string, verdicts map[string]*Verdict,
 		}
 	}
 	res := ConvergenceResult{AGREE: agree, Total: n}
+	if n == 0 {
+		return res // 无在场模型：分母为 0 绝不判收敛（否则会打出「全体共识（0/0）」）
+	}
 	if l.openCount() > 0 {
 		return res // open 未清零：不收敛
 	}
