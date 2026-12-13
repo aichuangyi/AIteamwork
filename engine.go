@@ -207,6 +207,13 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 	hub := globalHub
 	models := s.Models
 
+	// 缺席（§3.4）：单模型宕掉不中断整场，标注后继续；全员缺席才判失败
+	absent := map[string]string{}
+	noteAbsent := func(m ModelConfig, msg string) {
+		absent[m.ID] = msg
+		hub.publish("absent", map[string]any{"speaker": m.ID, "name": m.Name, "message": msg})
+	}
+
 	// Round 1：顺序发言，后手看全部前文（§3.1）
 	hub.publish("round_start", map[string]any{"round": 1, "speakers": modelIDs(models)})
 	for _, m := range models {
@@ -214,9 +221,8 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 			finishAs(s, "stopped", hub)
 			return
 		}
-		if !speak(ctx, s, m, 1, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub) {
-			abortRelay(ctx, s, hub)
-			return
+		if msg := speak(ctx, s, m, 1, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub); msg != "" {
+			noteAbsent(m, msg)
 		}
 	}
 	hub.publish("round_end", map[string]any{"round": 1})
@@ -227,6 +233,12 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 		finishAs(s, "stopped", hub)
 		return
 	}
+	if len(absent) == len(models) {
+		// 全员缺席：没有任何内容可总结，如实报错（不假装跑完）
+		mergeMeta(s.Dir, map[string]any{"absent": absent})
+		finishAs(s, "error", hub)
+		return
+	}
 	if cfg.Settings.EnableRevision && cfg.Settings.MaxRounds >= 2 {
 		hub.publish("round_start", map[string]any{"round": 2, "speakers": modelIDs(models)})
 		for i, m := range models {
@@ -234,134 +246,176 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 				finishAs(s, "stopped", hub)
 				return
 			}
+			if _, bad := absent[m.ID]; bad {
+				continue // 上轮已缺席：本轮不再烧一次超时
+			}
 			// 最后一位：综合结论（不带 rev）
 			if i == len(models)-1 {
-				if !speak(ctx, s, m, 2, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub) {
-					abortRelay(ctx, s, hub)
-					return
+				if msg := speak(ctx, s, m, 2, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub); msg != "" {
+					noteAbsent(m, msg)
+					continue
 				}
 				hub.publish("final", map[string]any{"speaker": m.ID})
 			} else {
 				// 其余：修订上一版（rev=1 追加，原稿保留）
-				if !speak(ctx, s, m, 2, 1, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub) {
-					abortRelay(ctx, s, hub)
-					return
+				if msg := speak(ctx, s, m, 2, 1, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub); msg != "" {
+					noteAbsent(m, msg)
 				}
 			}
 		}
 		hub.publish("round_end", map[string]any{"round": 2})
 	} else {
-		// 未开修订轮：首轮最后一位发言即结论
+		// 未开修订轮：首轮最后一位发言即结论（若其缺席则无结论，已如实标注）
 		last := models[len(models)-1]
-		hub.publish("final", map[string]any{"speaker": last.ID})
+		if _, bad := absent[last.ID]; !bad {
+			hub.publish("final", map[string]any{"speaker": last.ID})
+		}
+	}
+	if len(absent) > 0 {
+		mergeMeta(s.Dir, map[string]any{"absent": absent})
 	}
 	finishAs(s, "done", hub)
 }
 
+// maxSpeakAttempts 单次发言最多尝试次数（含首次）。重试共享同一个超时预算：
+// timeoutSec 是整次发言的上限，绝不因重试而重置（否则最坏退化成 timeoutSec×3）。
+const maxSpeakAttempts = 3
+
 // speakCore 流式发言核心：拼 prompt（systemPrompt/contextText 由调用方按模式准备）
-// → 流式调用 → 追加锚点块 → usage 累加。返回发言正文；ok=false 表示出错或取消。
+// → 流式调用（同一预算内可重试）→ 追加锚点块 → usage 累加。ok=false 表示出错或取消。
 func speakCore(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeoutSec int, language, systemPrompt, contextText string, hub *hub) (string, bool) {
+	body, errMsg := speakCoreErr(ctx, s, m, round, rev, timeoutSec, language, systemPrompt, contextText, hub)
+	return body, errMsg == ""
+}
+
+// speakCoreErr 同 speakCore，但透出失败原因（缺席披露要让用户看到 error 原文，§3.4）。
+// 重试规则：只重试"一个字都没流出去"的失败——已产生 delta 的失败不重试，
+// 否则 UI 会重复渲染，且与黑板 append-only 的"一段发言一个锚点块"语义冲突。
+func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeoutSec int, language, systemPrompt, contextText string, hub *hub) (string, string) {
 	hub.publish("speaker_start", map[string]any{
 		"speaker": m.ID, "name": m.Name, "round": round, "rev": rev,
 	})
 
-	// 单次发言超时（settings.timeoutSec）
+	// 整次发言的超时预算（settings.timeoutSec）：所有尝试共用，不重置
 	speakCtx, cancel := context.WithTimeout(ctx, time.Duration(maxInt(timeoutSec, 30))*time.Second)
 	defer cancel()
 
 	adapter := newAdapter(m.Provider)
 	if adapter == nil {
-		hub.publish("error", map[string]any{
-			"speaker": m.ID,
-			"message": fmt.Sprintf("provider %q 尚未支持（M4）", m.Provider),
-		})
-		return "", false
-	}
-
-	var (
-		accText   []string
-		accReason []string
-	)
-	res, err := adapter.Stream(speakCtx, ChatRequest{
-		System:    systemPrompt,
-		Messages:  []Message{{Role: "user", Content: contextText}},
-		MaxTokens: 4096,
-	}, m, func(d Delta) {
-		if d.Text != "" {
-			accText = append(accText, d.Text)
-			hub.publish("delta", map[string]any{"speaker": m.ID, "text": d.Text})
-		}
-		if d.Reasoning != "" {
-			accReason = append(accReason, d.Reasoning)
-			hub.publish("reasoning_delta", map[string]any{"speaker": m.ID, "reasoning": d.Reasoning})
-		}
-	})
-	if err != nil {
-		// 用户停止：发 stopped 语义事件（终态 stopped 而非 error，§5 用户中断）
-		if speakCtx.Err() == context.Canceled && ctx.Err() != nil {
-			hub.publish("stopped", map[string]any{"speaker": m.ID, "message": "已停止"})
-			return "", false
-		}
-		msg := err.Error()
-		if speakCtx.Err() == context.DeadlineExceeded {
-			msg = "发言超时（" + fmt.Sprint(timeoutSec) + "s）"
-		}
+		msg := fmt.Sprintf("provider %q 尚未支持（M4）", m.Provider)
 		hub.publish("error", map[string]any{"speaker": m.ID, "message": msg})
-		return "", false
+		return "", msg
 	}
 
-	body := res.Text
-	if body == "" {
-		body = joinStrings(accText)
-	}
-	// 上游空响应（200 但正文为空：错误体/拒答）：写空段会假报成功，判为错误（P2-4）
-	if res.Text == "" && len(accText) == 0 {
-		hub.publish("error", map[string]any{
-			"speaker": m.ID,
-			"message": "上游返回空响应（错误体或拒答），本次发言失败",
-		})
-		return "", false
-	}
-	usage := res.Usage
-	if usage.TotalTokens == 0 {
-		usage = Usage{
-			PromptTokens:     estimateTokens(systemPrompt + contextText),
-			CompletionTokens: estimateTokens(body),
+	lastErr := ""
+	for attempt := 1; attempt <= maxSpeakAttempts; attempt++ {
+		if attempt > 1 {
+			hub.publish("retry", map[string]any{
+				"speaker": m.ID, "attempt": attempt, "max": maxSpeakAttempts, "message": lastErr,
+			})
+			// 退避（不越过整体预算）
+			select {
+			case <-speakCtx.Done():
+			case <-time.After(time.Duration(300*(attempt-1)) * time.Millisecond):
+			}
 		}
-		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+
+		var (
+			accText   []string
+			accReason []string
+		)
+		res, err := adapter.Stream(speakCtx, ChatRequest{
+			System:    systemPrompt,
+			Messages:  []Message{{Role: "user", Content: contextText}},
+			MaxTokens: 4096,
+		}, m, func(d Delta) {
+			if d.Text != "" {
+				accText = append(accText, d.Text)
+				hub.publish("delta", map[string]any{"speaker": m.ID, "text": d.Text})
+			}
+			if d.Reasoning != "" {
+				accReason = append(accReason, d.Reasoning)
+				hub.publish("reasoning_delta", map[string]any{"speaker": m.ID, "reasoning": d.Reasoning})
+			}
+		})
+		if err != nil {
+			// 用户停止：发 stopped 语义事件（终态 stopped 而非 error，§5 用户中断）
+			if speakCtx.Err() == context.Canceled && ctx.Err() != nil {
+				hub.publish("stopped", map[string]any{"speaker": m.ID, "message": "已停止"})
+				return "", "已停止"
+			}
+			lastErr = err.Error()
+			if speakCtx.Err() == context.DeadlineExceeded {
+				lastErr = "发言超时（" + fmt.Sprint(timeoutSec) + "s）"
+				break // 预算已耗尽，重试只会再烧一次
+			}
+			if len(accText) > 0 || len(accReason) > 0 {
+				break // 已经流出去的内容无法回收，重试会造成重复渲染
+			}
+			continue
+		}
+
+		body := res.Text
+		if body == "" {
+			body = joinStrings(accText)
+		}
+		// 上游空响应（200 但正文为空：错误体/拒答）：写空段会假报成功，按失败处理（P2-4，可重试）
+		if res.Text == "" && len(accText) == 0 {
+			lastErr = "上游返回空响应（错误体或拒答），本次发言失败"
+			continue
+		}
+		usage := res.Usage
+		if usage.TotalTokens == 0 {
+			usage = Usage{
+				PromptTokens:     estimateTokens(systemPrompt + contextText),
+				CompletionTokens: estimateTokens(body),
+			}
+			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		}
+
+		// 追加锚点块（只增不改；rev>0 = 修订版，原稿永久保留，§2 规则 3）
+		// 只在成功路径写一次：重试绝不重复写黑板（append-only 一旦重复就是两段发言）
+		anchor := fmt.Sprintf("<!-- at:round=%d speaker=%s role=%s", round, m.ID, personaRole(m.Persona))
+		if rev > 0 {
+			anchor += fmt.Sprintf(" rev=%d", rev)
+		}
+		anchor += " -->\n"
+		appendBoard(s.BoardPath, anchor+body+"\n\n")
+
+		hub.publish("speaker_end", map[string]any{
+			"speaker": m.ID, "usage": usage, "chars": len(body),
+		})
+
+		// usage 累加进 meta（串行更新，§7.2）
+		accumulateUsage(s.Dir, m.ID, usage)
+		return body, ""
 	}
 
-	// 追加锚点块（只增不改；rev>0 = 修订版，原稿永久保留，§2 规则 3）
-	anchor := fmt.Sprintf("<!-- at:round=%d speaker=%s role=%s", round, m.ID, personaRole(m.Persona))
-	if rev > 0 {
-		anchor += fmt.Sprintf(" rev=%d", rev)
+	if ctx.Err() != nil {
+		hub.publish("stopped", map[string]any{"speaker": m.ID, "message": "已停止"})
+		return "", "已停止"
 	}
-	anchor += " -->\n"
-	appendBoard(s.BoardPath, anchor+body+"\n\n")
-
-	hub.publish("speaker_end", map[string]any{
-		"speaker": m.ID, "usage": usage, "chars": len(body),
+	hub.publish("error", map[string]any{
+		"speaker": m.ID, "message": lastErr, "attempts": maxSpeakAttempts,
 	})
-
-	// usage 累加进 meta（串行更新，§7.2）
-	accumulateUsage(s.Dir, m.ID, usage)
-	return body, true
+	return "", lastErr
 }
 
-// speak 接力发言：读黑板 → 接力上下文视图 → speakCore。
-// 返回 false 表示出错或取消，调用方据此终止本轮。
-func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeoutSec int, language string, hub *hub) bool {
+// speak 接力发言：读黑板 → 接力上下文视图 → speakCoreErr。
+// 返回 "" 表示成功；否则为失败原因（调用方据此标记缺席并继续，§3.4）。
+func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeoutSec int, language string, hub *hub) string {
 	// 读黑板（引擎代读，§2 规则 1）→ 过滤出接力上下文视图
 	data, err := os.ReadFile(s.BoardPath)
 	if err != nil {
-		hub.publish("error", map[string]any{"speaker": m.ID, "message": "读取黑板失败: " + err.Error()})
-		return false
+		msg := "读取黑板失败: " + err.Error()
+		hub.publish("error", map[string]any{"speaker": m.ID, "message": msg})
+		return msg
 	}
 	speeches := parseBoard(string(data))
 	contextText := buildRelayContext(s.Question, speeches)
-	_, ok := speakCore(ctx, s, m, round, rev, timeoutSec, language,
+	_, errMsg := speakCoreErr(ctx, s, m, round, rev, timeoutSec, language,
 		buildSystemPrompt(m, round, rev, language), contextText, hub)
-	return ok
+	return errMsg
 }
 
 // abortRelay 发言失败收尾：用户停止 → stopped，其余 → error（M2 停止正确性）。

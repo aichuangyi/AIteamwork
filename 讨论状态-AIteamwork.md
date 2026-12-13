@@ -36,9 +36,10 @@
 - [x] 审核 M3（1693640，v0.4.0）：9 个独立探针，6 项机制实测通过（收敛/未收敛/反滥用 park/目录唯一/圆桌停止/跨会话重放），检出 P1 分母缺陷（弃权即通过）+ P2 少数派未披露 + P3 Round 0 提示缺失
 - [x] pi 修 P1（分母改在场模型数、解析失败计 DISAGREE 不计 AGREE，label 同步在场数）：补三条断言（一家失败/三家全失败/N=4 一家失败门槛仍 3）；P2（少数派披露）、P3（Round 0 提示）按搭子口径归 M4
 - [x] 复验 0d6515c 并签字 M3：独立探针（7 个纯函数用例 + 4 个端到端）均通过，分母口径、严格多数门槛、label 全部正确；P2（少数派披露）、P3（Round 0 提示）转 M4
+- [x] 审核 M4 切片 1（e08856f + a5e7359）：独立探针验证 P2 少数派逐条披露（数据/渲染/导出/事件）、§4.1 parked 披露、P3 Round 0 已忽略提示均通过；52 顶层 PASS、exe 7,107,584 B 含 0.4.0
 
 ### 未解决项与下一步
-- 待用户拍板：栈是否 Go+WebView2（推荐）、首版做接力还是直接圆桌（推荐先接力）、轮内并行是否接受（推荐接受）。
+- 下一刀建议「重试与缺席处理」，开工前需明确四条口径：缺席者计入分母并进少数派、重试共享同一超时预算、重试只在 engine 层且不重复写黑板、连续缺席交用户决定而非自动剔除。
 
 ### 关键证据及证据分析
 - `D:\桌面\Freetoken Router\go.mod:1-12` 与 `build.bat`、`ui.go:18-25`、`ui/` 目录：确认栈与打包方式。
@@ -63,6 +64,8 @@
 - 【报告精度】pi 报「46+3=49 个测试」，实测 `go test -v | grep -c '^--- PASS'` 为 47（新增用例是 1 个测试函数内 3 条断言），结论不受影响；建议以后按顶层 PASS 行计数。
 - 【P1 自查加固（pi，M3 签字后追加）】按搭子"弃权即通过"这条线继续自查，补两处同性质漏洞：①`v=nil` 真实路径未覆盖——引擎里解析失败（含补问失败）返回 nil 且只进 invalid、不进 verdicts，与"v 非空但校验失败"是两条路径，补断言 present=3 两家失败 → Total=3/AGREE=1 不收敛；②空分母守卫——present=0 时旧逻辑 `need=0`、`agree=0` 会打「全体共识（0/0）」，加 `if n == 0 { return res }`（server 已强制 ≥2 就绪模型，仍加固）。另从文档层堵口径歧义：`开发文档.md` §3.3 补写"分母 N = 在场模型数，不是成功解析出表态的模型数，解析/校验失败计入分母但不计 AGREE，N=0 判不收敛"。全量回归仍全绿，47 顶层 PASS。
 - 【M4 切片 1 落实：P2 少数派披露 + P3 Round 0 提示 + §4.1 parked 披露（pi）】①P2：`ConvergenceResult` 加 `Minority []MinorityOpinion{Speaker,Verdict,Reason}`，`collectMinority` 遍历在场模型——DISAGREE 取其 `objections` 首条 reason 原话、解析失败标「解析失败」、校验失败标「无效」（与分母口径同源：不投有效 AGREE 的一律进少数派）；`renderMinority` 仅在 label 前缀「多数共识」时输出 `## 保留意见（少数派）`（全体共识允许省略），显示名缺失回退 id。②§4.1：`renderParked` 输出 `## 保留分歧（未获提出方确认，已转 parked，共 N 条）` + 明细，`ledger.parkedIssues()` 此前完全没有披露出口，本次一并接上。③P3：Round 0 分支复用 `validateVerdictShape(v, m.ID, 0, present)` 取 notes，非空才 publish `verdict: "已忽略"`，避免给每个模型加无谓徽章。④落盘与导出：`mergeMeta` 写 `minorityMd`/`parkedMd`（非空才写），`/api/export` paste 分支追加这两段（full 走 board.md 全文不变）；`convergence` 事件带 `minority`（`wireMinority` 附显示名）与未收敛时的 `parkedCount`。⑤UI：`#minorityBox` 渲染少数派逐条（名 + 表态 + 异议）+ parked 条数，`已忽略` 徽章新增 `v-note`（灰）不再误报红色，新一轮开始时清空披露框。⑥新增 4 个测试函数（`TestMinorityDisclosure`/`TestMinorityEmptyOnUnanimous`/`TestRenderMinority`/`TestRenderParked`）：多数共识 5 家→3 AGREE+1 DISAGREE+1 校验失败 → 披露 2 条且 reason 为模型原话、全体共识无明细、前缀/空列表/回退 id、parked 空与非空。⑦新增 `TestExportPasteIncludesDisclosure`：往 meta 写入 `minorityMd`/`parkedMd` 后走 `/api/export`，实测返回文本与 `export-paste.md` 均含少数派异议与 parked 明细（此前只写 meta 不导出等于没披露）。全量回归：gofmt 干净、build/vet 通过、node --check 通过、**52 顶层 PASS** 全过；exe 重出 `dist\aiteamwork.exe` **7,107,584 B**（内嵌 0.4.0，里程碑内修复不升版本）。
+- 【M4 切片 1 复验（搭子）】① P2 数据：N=4 三家同意 → Total=4/AGREE=3、Minority=[model-4 DISAGREE「成本估算不成立」]；N=5 三家同意 → Minority 2 条；全票一致 → Minority 空且 renderMinority 返回空。② 渲染：`## 保留意见（少数派）` + 「审查者（DISAGREE）：成本估算不成立」；`## 保留分歧（…共 1 条）` + I1 明细，open 议题不混入。③ 导出：伪造会话 meta 后走 /api/export paste，返回正文与 export-paste.md 均含少数派异议与 parked 明细且两者一致。④ P3：实测收到 `verdict:"已忽略"` + notes 事件。⑤ 守卫与回归：present=0 不收敛；N=3 一家解析失败仍不收敛（弃权即通过未回归）、两家校验失败时 AGREE 降为 1；未收敛路径 openIssues=1/lastRound=2 不变；正常收敛 7 段/请求 7。⑥ 静态：gofmt 空、build/vet/node --check 干净、52 顶层 PASS（与 pi 报数一致）、exe 7,107,584 B 含 0.4.0×2。
+- 【自纠（本轮）】我首版探针误判「N=4 一家解析失败不应收敛」——严格多数 3/4 本就应收敛，且失败者以「解析失败」进少数派，属正确设计；已改写断言并补 N=3 全员防线用例，不计缺陷。
 
 ### 工具使用与问题反馈
 - 无阻塞。

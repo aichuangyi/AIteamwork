@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -28,10 +29,35 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 	hub.publish("round_start", map[string]any{
 		"round": 0, "speakers": present, "parallel": true, "blind": true,
 	})
-	bodies, failed := speakAllParallel(ctx, s, models, 0, cfg, ledger, hub)
-	if failed {
+	bodies, roundAbsent0, stopped := speakAllParallel(ctx, s, models, 0, cfg, ledger, hub)
+	if stopped {
 		abortRelay(ctx, s, hub)
 		return
+	}
+	// 缺席台账（§3.4）：缺席者计入分母、视同 DISAGREE、必须进少数派披露，且不中断整场
+	absent := map[string]string{}
+	names := modelNames(models)
+	for id, msg := range roundAbsent0 {
+		absent[id] = msg
+	}
+	absentStreak := map[string]int{}
+	trackAbsent := func(id string, isAbsent bool) {
+		if !isAbsent {
+			absentStreak[id] = 0
+			return
+		}
+		absentStreak[id]++
+		if absentStreak[id] == absentSuggestRounds {
+			// 不自动剔除：连续缺席满 2 轮只交用户决定（§3.4）
+			hub.publish("absent_decision", map[string]any{
+				"speaker": id, "name": displayName(id, names), "rounds": absentStreak[id],
+				"message": fmt.Sprintf("%s 已连续 %d 轮缺席（%s），是否移出本场讨论？引擎不自动剔除",
+					displayName(id, names), absentStreak[id], absent[id]),
+			})
+		}
+	}
+	for _, m := range models {
+		trackAbsent(m.ID, absent[m.ID] != "")
 	}
 	for _, m := range models {
 		v, err := parseSpeechVerdict(bodies[m.ID])
@@ -65,16 +91,31 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 		hub.publish("round_start", map[string]any{
 			"round": k, "speakers": present, "parallel": true,
 		})
-		roundBodies, failed := speakAllParallel(ctx, s, models, k, cfg, ledger, hub)
-		if failed {
+		roundBodies, roundAbsent, stopped := speakAllParallel(ctx, s, models, k, cfg, ledger, hub)
+		if stopped {
 			abortRelay(ctx, s, hub)
 			return
+		}
+		absent = map[string]string{}
+		for id, msg := range roundAbsent {
+			absent[id] = msg // 缺席披露以最新一轮为准；分母仍按 len(present)
+		}
+		for _, m := range models {
+			trackAbsent(m.ID, absent[m.ID] != "")
 		}
 
 		// 收齐 → 解析表态 → 校验 → 更新台账 → 收敛判定（§3.2 顺序）
 		verdicts := map[string]*Verdict{}
 		invalid := map[string]bool{}
 		for _, m := range models {
+			if msg, badAbsent := absent[m.ID]; badAbsent {
+				// 缺席者不补问、不解析：直接计入 invalid（分母照算、不计 AGREE，§3.4）
+				invalid[m.ID] = true
+				hub.publish("verdict", map[string]any{
+					"speaker": m.ID, "verdict": "缺席", "notes": []string{msg},
+				})
+				continue
+			}
 			v, notes, ok := collectVerdict(ctx, s, m, roundBodies[m.ID], k, present)
 			if v != nil {
 				verdicts[m.ID] = v
@@ -93,6 +134,7 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 		}
 		ledger = parkStaleIssues(ledger, k)
 		lastRes = checkConvergence(ledger, present, verdicts, invalid)
+		applyAbsentMinority(&lastRes, absent)
 		saveLedger(s.Dir, ledger)
 		hub.publish("round_end", map[string]any{
 			"round": k, "open": ledger.openCount(),
@@ -104,7 +146,6 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 	}
 
 	// 少数派与 parked 的披露文本（§6 多数共识必须逐个列；§4.1 parked 必须披露条数与明细）
-	names := modelNames(models)
 	minorityMd := renderMinority(lastRes.Label, lastRes.Minority, names)
 	parkedMd := renderParked(ledger.parkedIssues())
 	finalRound := maxRounds + 1
@@ -146,43 +187,45 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 }
 
 // speakAllParallel 轮内并行发言（§3.2：三个模型同时请求，本轮内他人不可见——
-// 上下文只带 round < 当前轮 的发言）。返回 speaker→正文；任一失败 failed=true。
-func speakAllParallel(ctx context.Context, s *Session, models []ModelConfig, round int, cfg *AppConfig, l *Ledger, hub *hub) (map[string]string, bool) {
+// 上下文只带 round < 当前轮 的发言）。返回 speaker→正文、缺席者→失败原因；
+// stopped=true 表示用户停止（此时不再区分缺席）。
+func speakAllParallel(ctx context.Context, s *Session, models []ModelConfig, round int, cfg *AppConfig, l *Ledger, hub *hub) (map[string]string, map[string]string, bool) {
 	var (
 		mu     sync.Mutex
 		bodies = map[string]string{}
-		failed bool
+		absent = map[string]string{}
 		wg     sync.WaitGroup
 	)
 	for _, m := range models {
 		select {
 		case <-ctx.Done():
-			mu.Lock()
-			failed = true
-			mu.Unlock()
 			wg.Wait()
-			return bodies, true
+			return bodies, absent, true
 		default:
 		}
 		wg.Add(1)
 		go func(m ModelConfig) {
 			defer wg.Done()
-			body, ok := speakRoundtable(ctx, s, m, round, cfg, l, hub)
+			body, errMsg := speakRoundtable(ctx, s, m, round, cfg, l, hub)
 			mu.Lock()
-			if ok {
+			if errMsg == "" {
 				bodies[m.ID] = body
 			} else {
-				failed = true
+				absent[m.ID] = errMsg
 			}
 			mu.Unlock()
 		}(m)
 	}
 	wg.Wait()
-	return bodies, failed
+	if ctx.Err() != nil {
+		return bodies, absent, true
+	}
+	return bodies, absent, false
 }
 
-// speakRoundtable 圆桌发言：上下文按轮过滤（本轮内互不可见）→ speakCore。
-func speakRoundtable(ctx context.Context, s *Session, m ModelConfig, round int, cfg *AppConfig, l *Ledger, hub *hub) (string, bool) {
+// speakRoundtable 圆桌发言：上下文按轮过滤（本轮内互不可见）→ speakCoreErr。
+// 返回 "" 的原因表示成功；否则为缺席原因（§3.4）。
+func speakRoundtable(ctx context.Context, s *Session, m ModelConfig, round int, cfg *AppConfig, l *Ledger, hub *hub) (string, string) {
 	speeches := []Speech{}
 	if data, err := os.ReadFile(s.BoardPath); err == nil {
 		speeches = parseBoard(string(data))
@@ -193,9 +236,9 @@ func speakRoundtable(ctx context.Context, s *Session, m ModelConfig, round int, 
 	} else {
 		contextText = buildRoundtableContext(s.Question, speeches, l, round)
 	}
-	body, ok := speakCore(ctx, s, m, round, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language,
+	body, errMsg := speakCoreErr(ctx, s, m, round, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language,
 		buildRoundtablePrompt(m, round, cfg.Settings.Language), contextText, hub)
-	return body, ok
+	return body, errMsg
 }
 
 // buildRoundtablePrompt 圆桌系统提示词（§4 表态块契约）：
@@ -407,4 +450,29 @@ func personaText(m ModelConfig) string {
 	default:
 		return "你是这场多人讨论的一名成员，请给出你的独立观点。"
 	}
+}
+
+// absentSuggestRounds 连续缺席多少轮后建议用户决定是否移出（§3.4：不自动剔除）。
+const absentSuggestRounds = 2
+
+// applyAbsentMinority 把缺席者并入少数派披露：口径上缺席=未表态，
+// 但绝不能因此让它从分母消失，所以在少数派里显式列出「缺席」与原因。
+func applyAbsentMinority(res *ConvergenceResult, absent map[string]string) {
+	if res == nil || len(absent) == 0 {
+		return
+	}
+	seen := map[string]int{}
+	for i, o := range res.Minority {
+		seen[o.Speaker] = i
+	}
+	for id, msg := range absent {
+		reason := "本轮缺席（" + msg + "），视同 DISAGREE"
+		if i, ok := seen[id]; ok {
+			res.Minority[i].Verdict = "缺席"
+			res.Minority[i].Reason = reason
+			continue
+		}
+		res.Minority = append(res.Minority, MinorityOpinion{Speaker: id, Verdict: "缺席", Reason: reason})
+	}
+	sort.Slice(res.Minority, func(i, j int) bool { return res.Minority[i].Speaker < res.Minority[j].Speaker })
 }
