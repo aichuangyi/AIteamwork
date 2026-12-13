@@ -43,7 +43,13 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 			})
 			continue
 		}
-		ledger = applyVerdictToLedger(ledger, v, m.ID, 0)
+		// Round 0 的 verdict 字段一律忽略（盲答轮互不可见），但仍走一次校验取提示：
+		// 模型擅自输出 verdict 时必须让用户看到"已忽略"（P3），否则该提示永不出现。
+		if _, notes := validateVerdictShape(v, m.ID, 0, present); len(notes) > 0 {
+			hub.publish("verdict", map[string]any{
+				"speaker": m.ID, "verdict": "已忽略", "notes": notes,
+			})
+		}
 	}
 	saveLedger(s.Dir, ledger)
 	hub.publish("round_end", map[string]any{"round": 0, "open": ledger.openCount()})
@@ -97,11 +103,15 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 		}
 	}
 
-	// ---- 收尾：收敛 → 结论；未收敛 → 强制总结 + 披露剩余分歧 ----
+	// 少数派与 parked 的披露文本（§6 多数共识必须逐个列；§4.1 parked 必须披露条数与明细）
+	names := modelNames(models)
+	minorityMd := renderMinority(lastRes.Label, lastRes.Minority, names)
+	parkedMd := renderParked(ledger.parkedIssues())
 	finalRound := maxRounds + 1
 	if converged {
 		hub.publish("convergence", map[string]any{
 			"converged": true, "label": lastRes.Label, "open": 0,
+			"minority": wireMinority(lastRes.Minority, names),
 		})
 		if !speakSynthesis(ctx, s, models, finalRound, cfg, hub, ledger,
 			fmt.Sprintf("讨论已达成共识（%s），请综合各方立场给出最终结论。", lastRes.Label)) {
@@ -111,7 +121,9 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 	} else {
 		hub.publish("convergence", map[string]any{
 			"converged": false, "label": "", "open": ledger.openCount(),
-			"issues": openIssuesList(ledger),
+			"issues":      openIssuesList(ledger),
+			"minority":    wireMinority(lastRes.Minority, names),
+			"parkedCount": len(ledger.parkedIssues()),
 		})
 		if !speakSynthesis(ctx, s, models, finalRound, cfg, hub, ledger,
 			"讨论未完全达成一致（已达最大轮数）。请如实总结：哪些达成了一致、哪些分歧仍未解决，禁止伪装收敛。") {
@@ -119,10 +131,17 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 			return
 		}
 	}
-	mergeMeta(s.Dir, map[string]any{
+	patch := map[string]any{
 		"converged": converged,
 		"label":     lastRes.Label,
-	})
+	}
+	if minorityMd != "" {
+		patch["minorityMd"] = minorityMd
+	}
+	if parkedMd != "" {
+		patch["parkedMd"] = parkedMd
+	}
+	mergeMeta(s.Dir, patch)
 	finishAs(s, "done", hub)
 }
 
@@ -329,6 +348,27 @@ func verdictLabel(v *Verdict, ok bool) string {
 		return "DISAGREE"
 	}
 	return strings.TrimSpace(v.Verdict)
+}
+
+// modelNames id→显示名映射（导出与披露文案用；缺失回退 id 由 displayName 负责）。
+func modelNames(models []ModelConfig) map[string]string {
+	m := make(map[string]string, len(models))
+	for _, mm := range models {
+		m[mm.ID] = mm.Name
+	}
+	return m
+}
+
+// wireMinority 少数派明细的 UI 载荷（带显示名，前端不必再查配置）。
+func wireMinority(list []MinorityOpinion, names map[string]string) []map[string]any {
+	out := make([]map[string]any, 0, len(list))
+	for _, mo := range list {
+		out = append(out, map[string]any{
+			"speaker": mo.Speaker, "name": displayName(mo.Speaker, names),
+			"verdict": mo.Verdict, "reason": mo.Reason,
+		})
+	}
+	return out
 }
 
 // openIssuesList 仍在 open 的议题（上下文与未收敛披露用）。

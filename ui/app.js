@@ -377,6 +377,8 @@ function handleEvent(e) {
         showRoundBanner(`未收敛：剩余 ${left} 条分歧，结论如实标注`);
         toast(`未收敛：剩余 ${left} 条分歧（已达最大轮数，结论禁止伪装收敛）`, true);
       }
+      // §6 少数派强制披露 / §4.1 parked 披露：不能只显示 label
+      showMinority(d.minority, d.parkedCount);
       break;
     case "speaker_start":
       ensureColumn(d.speaker, d.name, d.round, d.rev);
@@ -433,6 +435,7 @@ function resetBoard() {
   state.usage = {};
   state.lastSeq = 0;
   $("roundBanner").hidden = true;
+  const mb = $("minorityBox"); if (mb) { mb.hidden = true; mb.innerHTML = ""; }
   $("costBar").hidden = true;
   $("exportRow").hidden = true;
   updateCost();
@@ -491,10 +494,48 @@ function showVerdict(speaker, verdict, notes) {
   const v = String(verdict || "");
   c.verdictEl.textContent = v === "AGREE" ? "AGREE" : v === "DISAGREE" ? "DISAGREE" : v === "" ? "" : v;
   c.verdictEl.className = "col-verdict " +
-    (v === "AGREE" ? "v-agree" : v === "DISAGREE" ? "v-disagree" : "v-invalid");
+    (v === "AGREE" ? "v-agree" : v === "DISAGREE" ? "v-disagree" : v === "已忽略" ? "v-note" : "v-invalid");
   c.verdictEl.hidden = v === "";
   const list = Array.isArray(notes) ? notes.filter(Boolean) : [];
   c.verdictEl.title = list.length ? list.join("\n") : "";
+}
+
+// 少数派 + parked 披露框（§6 多数共识必须逐个列出、§4.1 parked 必须披露条数）
+function showMinority(list, parkedCount) {
+  const box = $("minorityBox");
+  if (!box) return;
+  const items = Array.isArray(list) ? list.filter(Boolean) : [];
+  box.innerHTML = "";
+  if (!items.length && !parkedCount) { box.hidden = true; return; }
+  if (items.length) {
+    const h = document.createElement("div");
+    h.className = "minority-title";
+    h.textContent = "保留意见（少数派）";
+    box.appendChild(h);
+    items.forEach((m) => {
+      const row = document.createElement("div");
+      row.className = "minority-row";
+      const who = document.createElement("b");
+      who.textContent = m.name || m.speaker || "";
+      row.appendChild(who);
+      const tag = document.createElement("span");
+      tag.className = "minority-verdict";
+      tag.textContent = m.verdict || "";
+      row.appendChild(tag);
+      const why = document.createElement("span");
+      why.className = "minority-reason";
+      why.textContent = m.reason || "";
+      row.appendChild(why);
+      box.appendChild(row);
+    });
+  }
+  if (parkedCount) {
+    const p = document.createElement("div");
+    p.className = "minority-parked";
+    p.textContent = `另有 ${parkedCount} 条分歧未获提出方确认，已转为保留分歧（parked）`;
+    box.appendChild(p);
+  }
+  box.hidden = false;
 }
 
 function setActive(speaker, active) {

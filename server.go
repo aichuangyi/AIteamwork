@@ -383,6 +383,13 @@ func newMux(port int) *http.ServeMux {
 			_ = os.WriteFile(filepath.Join(dir, "export-full.md"), []byte(text), 0o644)
 		} else {
 			text = buildPasteExport(asString(meta["question"]), parseBoard(string(boardData)), loadModelNames())
+			// §6 少数派强制披露、§4.1 parked 必须披露：结论页已写入 meta，导出时原样追加。
+			if extra := asString(meta["minorityMd"]); extra != "" {
+				text = strings.TrimRight(text, "\n") + "\n\n" + extra
+			}
+			if extra := asString(meta["parkedMd"]); extra != "" {
+				text = strings.TrimRight(text, "\n") + "\n\n" + extra
+			}
 			_ = os.WriteFile(filepath.Join(dir, "export-paste.md"), []byte(text), 0o644)
 		}
 		writeJSON(w, map[string]any{"text": text})

@@ -204,6 +204,38 @@ func revNote(rev int) string {
 	return ""
 }
 
+// renderMinority 结论页少数派披露（§6：多数共识时强制必选，不接受"仅标注 label"）。
+// 非多数共识或列表为空返回 ""（全体共识允许省略该板块）。
+func renderMinority(label string, list []MinorityOpinion, names map[string]string) string {
+	if len(list) == 0 || !strings.HasPrefix(label, "多数共识") {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## 保留意见（少数派）\n\n")
+	for _, m := range list {
+		reason := strings.TrimSpace(m.Reason)
+		if reason == "" {
+			reason = "未给出具体异议"
+		}
+		b.WriteString(fmt.Sprintf("- %s（%s）：%s\n", displayName(m.Speaker, names), m.Verdict, reason))
+	}
+	return b.String()
+}
+
+// renderParked 保留分歧披露（§4.1：结论页必须披露"未获提出方确认、已转保留分歧"的条数与明细）。
+// parked 不是"已解决"，导出时不许静默消失。
+func renderParked(parked []Issue) string {
+	if len(parked) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("## 保留分歧（未获提出方确认，已转 parked，共 %d 条）\n\n", len(parked)))
+	for _, is := range parked {
+		b.WriteString(fmt.Sprintf("- %s（提出方 %s，第 %d 轮）：%s\n", is.ID, is.RaisedBy, is.Round, normalizeClaim(is.Claim)))
+	}
+	return b.String()
+}
+
 // buildFullExport 完整记录：board.md 剥锚点后全文（原稿与修订版都保留）。
 func buildFullExport(board string) string {
 	return stripForExport(board)

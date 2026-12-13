@@ -197,12 +197,20 @@ func strictMajority(n int) int {
 	return n/2 + 1
 }
 
+// MinorityOpinion 未投 AGREE 的模型及其核心异议（§6：多数共识时结论页强制逐个披露）。
+type MinorityOpinion struct {
+	Speaker string `json:"speaker"`
+	Verdict string `json:"verdict"` // DISAGREE | 无效 | 解析失败
+	Reason  string `json:"reason"`  // 该模型自己给出的核心异议（取 objections 首条）
+}
+
 // ConvergenceResult 收敛判定结果（§3.3）。
 type ConvergenceResult struct {
-	Converged bool   // open=0 且达成共识
-	Label     string // 全体共识（N/N）/ 多数共识（k/N，m 位保留意见）
-	AGREE     int    // 有效 AGREE 数
-	Total     int    // 在场模型数
+	Converged bool              // open=0 且达成共识
+	Label     string            // 全体共识（N/N）/ 多数共识（k/N，m 位保留意见）
+	AGREE     int               // 有效 AGREE 数
+	Total     int               // 在场模型数
+	Minority  []MinorityOpinion // 少数派明细（多数共识时必须逐条披露，不接受"仅 label"）
 }
 
 // checkConvergence 收敛判定：open=0 且——
@@ -239,6 +247,52 @@ func checkConvergence(l *Ledger, present []string, verdicts map[string]*Verdict,
 		res.Label = fmt.Sprintf("全体共识（%d/%d）", n, n)
 	} else {
 		res.Label = fmt.Sprintf("多数共识（%d/%d，%d 位保留意见）", agree, n, n-agree)
+		res.Minority = collectMinority(present, verdicts, invalid)
 	}
 	return res
+}
+
+// collectMinority 汇总未投 AGREE 的模型：DISAGREE 取其核心异议，
+// 解析/校验失败标注原因（视同 DISAGREE，与分母口径一致）。
+func collectMinority(present []string, verdicts map[string]*Verdict, invalid map[string]bool) []MinorityOpinion {
+	out := make([]MinorityOpinion, 0, len(present))
+	for _, speaker := range present {
+		v, has := verdicts[speaker]
+		if has && !invalid[speaker] && strings.EqualFold(strings.TrimSpace(v.Verdict), "AGREE") {
+			continue // 有效 AGREE 不进少数派
+		}
+		mo := MinorityOpinion{Speaker: speaker, Reason: firstObjectionReason(v)}
+		switch {
+		case !has:
+			mo.Verdict = "解析失败"
+			if mo.Reason == "" {
+				mo.Reason = "未给出可解析的表态块（视同 DISAGREE）"
+			}
+		case invalid[speaker]:
+			mo.Verdict = "无效"
+			if mo.Reason == "" {
+				mo.Reason = "表态校验未通过（视同 DISAGREE）"
+			}
+		default:
+			mo.Verdict = strings.ToUpper(strings.TrimSpace(v.Verdict))
+			if mo.Reason == "" {
+				mo.Reason = "未给出具体异议"
+			}
+		}
+		out = append(out, mo)
+	}
+	return out
+}
+
+// firstObjectionReason 取 objections 里第一条非空 reason（模型自己的原话，不做改写）。
+func firstObjectionReason(v *Verdict) string {
+	if v == nil {
+		return ""
+	}
+	for _, ob := range v.Objections {
+		if r := strings.TrimSpace(ob.Reason); r != "" {
+			return r
+		}
+	}
+	return ""
 }

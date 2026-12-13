@@ -194,3 +194,44 @@ func TestBuildFullExportKeepsRevisions(t *testing.T) {
 		t.Fatalf("完整记录丢了修订轨迹: %s", got)
 	}
 }
+
+// §6：多数共识必须逐个列出少数派；全体共识允许省略该板块。
+func TestRenderMinority(t *testing.T) {
+	names := map[string]string{"model-2": "GPT-4o", "model-3": "Claude"}
+	list := []MinorityOpinion{
+		{Speaker: "model-2", Verdict: "DISAGREE", Reason: "成本被低估"},
+		{Speaker: "model-3", Verdict: "解析失败", Reason: "未给出可解析的表态块（视同 DISAGREE）"},
+	}
+	got := renderMinority("多数共识（3/5，2 位保留意见）", list, names)
+	if !strings.HasPrefix(got, "## 保留意见（少数派）") {
+		t.Fatalf("多数共识必须输出少数派板块，got %q", got)
+	}
+	for _, want := range []string{"GPT-4o（DISAGREE）：成本被低估", "Claude（解析失败）"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("缺少披露行 %q，got %q", want, got)
+		}
+	}
+	// 显示名缺失回退 id
+	if s := renderMinority("多数共识（2/3，1 位保留意见）", []MinorityOpinion{{Speaker: "model-9", Verdict: "DISAGREE", Reason: "x"}}, nil); !strings.Contains(s, "model-9") {
+		t.Fatalf("显示名缺失应回退 id，got %q", s)
+	}
+	// 全体共识 / 空列表：不输出板块
+	if s := renderMinority("全体共识（3/3）", list, names); s != "" {
+		t.Fatalf("全体共识不应输出少数派板块，got %q", s)
+	}
+	if s := renderMinority("多数共识（3/5，2 位保留意见）", nil, names); s != "" {
+		t.Fatalf("空列表不应输出板块，got %q", s)
+	}
+}
+
+// §4.1：parked 不是"已解决"，必须披露条数与明细；无 parked 时不输出。
+func TestRenderParked(t *testing.T) {
+	if s := renderParked(nil); s != "" {
+		t.Fatalf("无 parked 不应输出板块，got %q", s)
+	}
+	parked := []Issue{{ID: "I2", Claim: "成本 < 0.1 元", RaisedBy: "model-3", Round: 2}}
+	got := renderParked(parked)
+	if !strings.Contains(got, "已转 parked，共 1 条") || !strings.Contains(got, "I2") || !strings.Contains(got, "model-3") {
+		t.Fatalf("parked 披露缺条数或明细，got %q", got)
+	}
+}
