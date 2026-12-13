@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIteamwork</title>
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <span class="logo">◆</span>
+      <span class="title">AIteamwork</span>
+      <span class="ver" id="ver">v0.1.0</span>
+    </div>
+    <nav class="tabs" id="modeTabs">
+      <button class="tab active" data-mode="relay">接力</button>
+      <button class="tab" data-mode="roundtable">圆桌</button>
+    </nav>
+    <div class="spacer"></div>
+    <button class="ghost" id="btnSettings" title="模型配置（M1）">⚙ 配置</button>
+  </header>
+
+  <main id="stage">
+    <div id="feed" class="feed">
+      <div class="empty" id="emptyState">
+        <div class="empty-icon">✦</div>
+        <p>输入问题，多个模型开始讨论</p>
+        <p class="hint">M0 地基验证 —— 下面按钮会请求本机 HTTP 并显示返回字符串</p>
+        <button class="primary" id="btnProbe">运行地基验证</button>
+      </div>
+    </div>
+
+    <aside id="ledger" class="ledger collapsed" hidden>
+      <h3>争议台账</h3>
+      <div id="ledgerBody" class="ledger-body"><p class="muted">（M3 圆桌启用）</p></div>
+    </aside>
+  </main>
+
+  <footer id="composer">
+    <div class="cost" id="costBar" hidden>
+      <span id="costText">本场预计 ¥0.00</span>
+      <span class="tokens" id="tokenText">0 tokens</span>
+    </div>
+    <div class="input-row">
+      <textarea id="question" rows="1" placeholder="输入问题，Enter 发送，Shift+Enter 换行…"></textarea>
+      <button class="primary" id="btnSend" disabled>开始</button>
+      <button class="danger" id="btnStop" hidden>停止</button>
+    </div>
+  </footer>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<script src="/ui/app.js"></script>
+</body>
+</html>
