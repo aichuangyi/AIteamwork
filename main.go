@@ -11,9 +11,9 @@ import (
 	"time"
 )
 
-// M0 地基验证：起本地 HTTP（127.0.0.1 随机端口）→ 开 WebView2 窗口加载 UI →
-// UI 内 fetch /api/hello 拿到字符串并显示 → 关窗后进程干净退出。
-// M0 不写任何业务代码（无配置、无黑板、无引擎）。
+// M1 接力模式：起本地 HTTP（127.0.0.1 随机端口）→ 开 WebView2 窗口加载 UI →
+// UI 通过 /api 与本地服务交互（配置、提问、SSE 事件流）→ 关窗后进程干净退出。
+// 回落路径：WebView2 不可用时用系统浏览器打开，/api/quit 或 Ctrl+C 可退出。
 
 func main() {
 	port := freePort()
@@ -38,10 +38,10 @@ func main() {
 		}
 	}()
 
-	log.Printf("[M0] AIteamwork v%s 监听 %s", Version, url)
+	log.Printf("[M1] AIteamwork v%s 监听 %s", Version, url)
 
 	// 等端口真正就绪再开窗口，否则首帧可能连不上
-	if err := waitReady(addr, 5 * time.Second); err != nil {
+	if err := waitReady(addr, 5*time.Second); err != nil {
 		log.Printf("[ui] 服务尚未就绪：%v（仍然尝试打开界面）", err)
 	}
 
@@ -57,11 +57,18 @@ func main() {
 		return
 	}
 
-	// 回落路径（M0 仅记录行为，不判失败，见 §11）：WebView2 不可用时
-	// 用系统浏览器打开，服务继续运行直到用户结束进程；M1 起再补托盘/退出入口。
+	// 回落路径：WebView2 不可用时用系统浏览器打开，服务继续运行；
+	// 用户点页面「退出」按钮（POST /api/quit）或按 Ctrl+C 即可干净退出（P2-5）。
 	log.Println("[ui] WebView2 不可用，回落到系统浏览器（服务保持运行）")
 	openInBrowser(url)
-	select {} // 阻塞：保持 HTTP 服务供浏览器访问
+	select {
+	case <-quitRequested:
+		log.Println("[退出] 收到退出信号，准备干净退出")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(ctx)
+		log.Println("[退出] 已关闭 HTTP 服务，进程结束")
+	}
 }
 
 // freePort 随机挑一个可用端口（绿色版多台机器共存，避免固定端口冲突）。

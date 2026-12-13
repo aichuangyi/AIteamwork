@@ -19,6 +19,9 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
+// quitRequested：/api/quit 收到后往通道里放一个信号，main 回落路径据此干净退出（P2-5）。
+var quitRequested = make(chan struct{}, 1)
+
 // newMux 路由（§7.2）：静态 UI + M1 API（配置/keys/测试/接力/SSE/停止/会话列表）。
 func newMux(port int) *http.ServeMux {
 	mux := http.NewServeMux()
@@ -68,7 +71,7 @@ func newMux(port int) *http.ServeMux {
 			Version  int         `json:"version"`
 			Settings Settings    `json:"settings"`
 			Models   []ModelConf `json:"models"`
-			HasKeys  []bool     `json:"hasKeys"`
+			HasKeys  []bool      `json:"hasKeys"`
 		}{cfg.Version, cfg.Settings, cfg.Models, []bool{}}
 		for _, m := range cfg.Models {
 			_, ok := keysData[m.KeyRef]
@@ -291,7 +294,7 @@ func newMux(port int) *http.ServeMux {
 			Total any    `json:"total"`
 			Time  string `json:"time"`
 		}
-		var out []item
+		out := make([]item, 0) // 非 nil，空列表序列化为 [] 而不是 null（前端 .map 依赖数组）
 		for _, e := range entries {
 			if !e.IsDir() {
 				continue
@@ -306,15 +309,50 @@ func newMux(port int) *http.ServeMux {
 				continue
 			}
 			out = append(out, item{
-				ID:   e.Name(),
-				Dir:  filepath.Join(root, e.Name()),
-				Q:    asString(m["question"]),
-				Mode: asString(m["mode"]),
+				ID:    e.Name(),
+				Dir:   filepath.Join(root, e.Name()),
+				Q:     asString(m["question"]),
+				Mode:  asString(m["mode"]),
 				Total: m["total"],
 				Time:  asString(m["startedAt"]),
 			})
 		}
 		writeJSON(w, out)
+	})
+
+	// GET /api/session/{id}/board：回看会话黑板（board.md 全文；会话结束后也能读，M2 导出的地基，P2-1）
+	mux.HandleFunc("/api/session/", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/session/"), "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] != "board" {
+			http.NotFound(w, r)
+			return
+		}
+		sid := parts[0]
+		if strings.Contains(sid, "..") || strings.ContainsAny(sid, `\`) {
+			http.NotFound(w, r)
+			return
+		}
+		data, err := os.ReadFile(filepath.Join(sessionsRoot(), sid, "board.md"))
+		if err != nil {
+			writeJSON(w, map[string]any{"error": "会话不存在或无黑板: " + sid})
+			return
+		}
+		writeJSON(w, map[string]any{"id": sid, "board": string(data)})
+	})
+
+	// POST /api/quit：干净退出（WebView2 不可用、走系统浏览器回落时的唯一退出入口，P2-5）
+	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		select {
+		case quitRequested <- struct{}{}:
+		default:
+		}
+		writeJSON(w, map[string]any{"ok": true})
 	})
 
 	return mux
@@ -439,9 +477,14 @@ func allowLocalOnly(w http.ResponseWriter, r *http.Request, port int) bool {
 	origin := r.Header.Get("Origin")
 	if origin != "" {
 		u := strings.TrimPrefix(strings.TrimPrefix(origin, "http://"), "https://")
-		if ohost, _, err := net.SplitHostPort(u); err == nil {
+		if ohost, oport, err := net.SplitHostPort(u); err == nil {
 			if ohost != "127.0.0.1" && ohost != "localhost" {
 				http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
+				return false
+			}
+			// Origin 端口必须与本端口一致：只校验主机名会让 127.0.0.1:其他端口的页面蒙混过关
+			if oport != strconv.Itoa(port) {
+				http.Error(w, "forbidden: origin port mismatch", http.StatusForbidden)
 				return false
 			}
 		}

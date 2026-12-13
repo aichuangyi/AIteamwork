@@ -5,9 +5,9 @@ import "context"
 // §7.4 关键接口契约（写代码必须对上）。
 
 type Capabilities struct {
-	SupportsSystem     bool `json:"supportsSystem"`
+	SupportsSystem      bool `json:"supportsSystem"`
 	SupportsTemperature bool `json:"supportsTemperature"`
-	HasReasoning       bool `json:"hasReasoning"`
+	HasReasoning        bool `json:"hasReasoning"`
 }
 
 type ModelConfig struct {

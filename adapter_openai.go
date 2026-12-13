@@ -34,7 +34,7 @@ type openaiChunk struct {
 	Choices []struct {
 		Index int `json:"index"`
 		Delta struct {
-			Content     string `json:"content"`
+			Content    string `json:"content"`
 			Reasoning  string `json:"reasoning_content"` // DeepSeek-R1 / o 系列思考内容
 			Reasoning_ string `json:"reasoning"`         // 兼容部分中转写法
 		} `json:"delta"`
@@ -117,11 +117,11 @@ func (a *openaiAdapter) Stream(ctx context.Context, req ChatRequest, cfg ModelCo
 	}
 
 	var (
-		text       strings.Builder
-		reasoning  strings.Builder
-		finish     string
-		usage      Usage
-		gotUsage   bool
+		text      strings.Builder
+		reasoning strings.Builder
+		finish    string
+		usage     Usage
+		gotUsage  bool
 	)
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024) // 长 reasoning 帧不截断
@@ -148,7 +148,7 @@ func (a *openaiAdapter) Stream(ctx context.Context, req ChatRequest, cfg ModelCo
 			usage = Usage{
 				PromptTokens:     chunk.Usage.PromptTokens,
 				CompletionTokens: chunk.Usage.CompletionTokens,
-				TotalTokens:     chunk.Usage.TotalTokens,
+				TotalTokens:      chunk.Usage.TotalTokens,
 			}
 		}
 		for _, ch := range chunk.Choices {
@@ -173,28 +173,49 @@ func (a *openaiAdapter) Stream(ctx context.Context, req ChatRequest, cfg ModelCo
 		return Result{Text: text.String(), Reasoning: reasoning.String()}, err
 	}
 	if !gotUsage || usage.TotalTokens == 0 {
-		// 老端点不给 usage：按字符粗估（中文约 1.5 字/token），仅供费用条显示
+		// 老端点不给 usage：按字符粗估（CJK 约 1 字/token、西文约 4 字符/token），仅供费用条显示
 		usage = Usage{
-			PromptTokens:     estimateTokens(len(req.System) + messageLen(req.Messages)),
-			CompletionTokens: estimateTokens(text.Len() + reasoning.Len()),
+			PromptTokens:     estimateTokens(req.System + messageText(req.Messages)),
+			CompletionTokens: estimateTokens(text.String() + reasoning.String()),
 		}
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
 	return Result{Text: text.String(), Reasoning: reasoning.String(), FinishReason: finish, Usage: usage}, nil
 }
 
-// estimateTokens 粗估 token 数（厂商 usage 不可得时的兜底）。
-func estimateTokens(chars int) int {
-	if chars <= 0 {
-		return 0
+// estimateTokens 粗估 token 数（厂商 usage 不可得时的兜底，仅供费用条显示）。
+// 中英加权：CJK 按约 1 字 ≈ 1 token，西文按约 4 字符 ≈ 1 token。
+func estimateTokens(s string) int {
+	cjk, other := 0, 0
+	for _, r := range s {
+		if isCJKRune(r) {
+			cjk++
+		} else {
+			other++
+		}
 	}
-	return chars / 2
+	return cjk + other/4
 }
 
-func messageLen(msgs []Message) int {
-	n := 0
-	for _, m := range msgs {
-		n += len(m.Content)
+// isCJKRune 判断是否 CJK 文字或全角字符（token 估算按 1 字/token 计）。
+func isCJKRune(r rune) bool {
+	switch {
+	case r >= 0x4E00 && r <= 0x9FFF: // CJK 统一表意文字
+		return true
+	case r >= 0x3400 && r <= 0x4DBF: // CJK 扩展 A
+		return true
+	case r >= 0x3000 && r <= 0x303F: // CJK 标点
+		return true
+	case r >= 0xFF00 && r <= 0xFFEF: // 全角字符
+		return true
 	}
-	return n
+	return false
+}
+
+func messageText(msgs []Message) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		b.WriteString(m.Content)
+	}
+	return b.String()
 }

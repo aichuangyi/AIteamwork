@@ -28,15 +28,17 @@ type hub struct {
 	mu      sync.Mutex
 	clients map[*hubClient]struct{}
 	log     []Event // 环形保留最近 2000 条，供重连补发
+	seq     int     // 独立单调计数器：裁剪 log 不动它，seq 永远唯一递增（断线续传的锚）
 }
 
 var globalHub = &hub{clients: map[*hubClient]struct{}{}}
 
-// publish 广播事件并计入 seq（写入顺序 = seq 顺序，便于续传对齐）。
+// publish 广播事件并分配 seq（写入顺序 = seq 顺序，便于续传对齐）。
 func (h *hub) publish(typ string, data any) Event {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	e := Event{Seq: len(h.log) + 1, Type: typ, Data: data}
+	h.seq++
+	e := Event{Seq: h.seq, Type: typ, Data: data}
 	h.log = append(h.log, e)
 	if len(h.log) > 2000 {
 		h.log = h.log[len(h.log)-2000:]
@@ -109,10 +111,19 @@ func removeSession(sid string) {
 	delete(sessions, sid)
 }
 
+// relaySlot 并发会话闸（§14：同时只跑一场）。容量 1，非阻塞抢锁，
+// 拿不到即拒绝新会话，避免两场共用 globalHub 导致事件串味。
+var relaySlot = make(chan struct{}, 1)
+
 // startRelay 创建会话并异步跑接力流程（§3.1）。
 func startRelay(cfg *AppConfig, models []ModelConfig, question string) (*Session, error) {
 	if len(models) < 2 {
 		return nil, fmt.Errorf("至少需要 2 个模型才能接力，当前 %d 个", len(models))
+	}
+	select {
+	case relaySlot <- struct{}{}:
+	default:
+		return nil, fmt.Errorf("已有一场讨论正在进行（同时只允许一场，§14），请等待其结束或先停止")
 	}
 	dir := newSessionDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -142,6 +153,7 @@ func startRelay(cfg *AppConfig, models []ModelConfig, question string) (*Session
 		"models":    modelIDs(models),
 	})
 	go func() {
+		defer func() { <-relaySlot }() // 会话结束（含停止/出错）释放闸位
 		defer removeSession(sid)
 		runRelay(ctx, s, cfg)
 	}()
@@ -246,8 +258,8 @@ func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeo
 		accReason []string
 	)
 	res, err := adapter.Stream(speakCtx, ChatRequest{
-		System:   buildSystemPrompt(m, round, rev, language),
-		Messages: []Message{{Role: "user", Content: contextText}},
+		System:    buildSystemPrompt(m, round, rev, language),
+		Messages:  []Message{{Role: "user", Content: contextText}},
 		MaxTokens: 4096,
 	}, m, func(d Delta) {
 		if d.Text != "" {
@@ -275,11 +287,19 @@ func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeo
 	if body == "" {
 		body = joinStrings(accText)
 	}
+	// 上游空响应（200 但正文为空：错误体/拒答）：写空段会假报成功，判为错误（P2-4）
+	if res.Text == "" && len(accText) == 0 {
+		hub.publish("error", map[string]any{
+			"speaker": m.ID,
+			"message": "上游返回空响应（错误体或拒答），本次发言失败",
+		})
+		return false
+	}
 	usage := res.Usage
 	if usage.TotalTokens == 0 {
 		usage = Usage{
-			PromptTokens:     estimateTokens(len(buildSystemPrompt(m, round, rev, language)) + len(contextText)),
-			CompletionTokens: estimateTokens(len(body)),
+			PromptTokens:     estimateTokens(buildSystemPrompt(m, round, rev, language) + contextText),
+			CompletionTokens: estimateTokens(body),
 		}
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
@@ -419,4 +439,3 @@ func getInt(m map[string]any, key string) int {
 	}
 	return 0
 }
-

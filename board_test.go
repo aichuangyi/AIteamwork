@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,5 +94,47 @@ func TestAppendBoardRoundTrip(t *testing.T) {
 	speeches := parseBoard(s)
 	if len(speeches) != 2 || speeches[0].Speaker != "A" || speeches[1].Speaker != "B" {
 		t.Fatalf("重读解析错误: %+v", speeches)
+	}
+}
+
+// P1-1：meta.json 连续两次写入后仍是单一合法 JSON（原子整写，
+// 不与 board.md 共用 append 通道，杜绝双对象拼接）。
+func TestWriteMetaAtomicTwice(t *testing.T) {
+	dir := t.TempDir()
+	writeMeta(dir, map[string]any{"sessionID": "s1", "round": 1})
+	writeMeta(dir, map[string]any{"sessionID": "s1", "round": 2})
+
+	data, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("meta.json 不是单一合法 JSON：%v\n原文：%s", err, data)
+	}
+	if m["round"] != float64(2) {
+		t.Fatalf("期望 round=2，实际 %v", m["round"])
+	}
+	if strings.Count(string(data), "sessionID") != 1 {
+		t.Fatalf("疑似两次写入拼接：%s", data)
+	}
+}
+
+// P3-3：同一 speaker 第 2 轮（rev=0）应取代第 1 轮（rev=0），按 (round, rev) 取最新。
+func TestBuildRelayContextPicksNewestByRoundThenRev(t *testing.T) {
+	speeches := []Speech{
+		{Round: 1, Speaker: "A", Body: "第1轮-A"},
+		{Round: 1, Speaker: "B", Body: "第1轮-B"},
+		{Round: 2, Speaker: "A", Body: "第2轮-A"},
+	}
+	ctx := buildRelayContext("问题X", speeches)
+	if !strings.Contains(ctx, "第2轮-A") {
+		t.Fatal("第 2 轮 A 未进入上下文")
+	}
+	if strings.Contains(ctx, "第1轮-A") {
+		t.Fatal("第 1 轮 A 未被第 2 轮取代")
+	}
+	if !strings.Contains(ctx, "第1轮-B") {
+		t.Fatal("B 的发言不应被过滤")
 	}
 }

@@ -326,14 +326,23 @@ async function stopDebate() {
 function openStream() {
   const es = new EventSource(`/api/stream?sid=${encodeURIComponent(state.sessionId)}&since=${state.lastSeq}`);
   state.es = es;
+  state.reconnects = 0;
   es.onmessage = (ev) => {
     let e;
     try { e = JSON.parse(ev.data); } catch { return; }
-    if (e.seq > state.lastSeq) state.lastSeq = e.seq;
+    if (e.seq <= state.lastSeq) return; // P2-2：seq 去重，重连后不重复渲染
+    state.lastSeq = e.seq;
+    state.reconnects = 0;
     handleEvent(e);
   };
   es.onerror = () => {
-    // EventSource 自动重连会带 since 续传；终态由 handleEvent 关闭
+    // 自动重连与手动重连叠加易失控：关闭后按当前 lastSeq 手动重连，
+    // 最多 5 次、收到新消息即清零；终态事件已由 finishRun 关闭流，不重连
+    closeStream();
+    if (state.running && state.reconnects < 5) {
+      state.reconnects += 1;
+      setTimeout(openStream, 800);
+    }
   };
 }
 
@@ -439,7 +448,7 @@ function ensureColumn(speaker, name, round, rev) {
 
   $("columns").appendChild(root);
   const col = { root, nameEl, stateEl, reasonEl, bodyEl, done: false,
-                text: "", reason: "" };
+                text: "", reason: "", renderedLen: 0 };
   state.columns[speaker] = col;
   if (rev > 0) stateEl.textContent = `第 ${round} 轮 · 修订版`;
   else if (round > 1) stateEl.textContent = `第 ${round} 轮`;
@@ -457,8 +466,12 @@ function appendBody(speaker, text) {
   const c = state.columns[speaker];
   if (!c) return;
   c.text += text;
-  c.bodyEl.innerHTML = renderMarkdown(c.text);
-  c.root.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  // 增量渲染：流式期间直接追加文本节点，避免逐 delta 全量 innerHTML 重渲染抖动
+  const tail = c.text.slice(c.renderedLen);
+  if (tail) {
+    c.bodyEl.appendChild(document.createTextNode(tail));
+    c.renderedLen = c.text.length;
+  }
 }
 
 function appendReason(speaker, text) {
@@ -475,6 +488,8 @@ function markDone(speaker, usage, chars) {
   c.done = true;
   c.root.classList.remove("active");
   c.stateEl.textContent = chars ? `完成 · ${chars} 字` : "完成";
+  // 发言结束：一次性完整 Markdown 渲染（流式期间保持纯文本追加）
+  c.bodyEl.innerHTML = renderMarkdown(c.text);
   if (usage) {
     state.usage[speaker] = {
       prompt: usage.promptTokens || 0,
@@ -533,6 +548,12 @@ function bindUI() {
   });
   $("btnSend").addEventListener("click", startDebate);
   $("btnStop").addEventListener("click", stopDebate);
+  $("btnQuit").addEventListener("click", async () => {
+    try {
+      await api("/api/quit", { method: "POST", body: JSON.stringify({}) });
+    } catch { /* 服务可能已退出，忽略 */ }
+    window.close();
+  });
 }
 
 document.addEventListener("DOMContentLoaded", () => {

@@ -25,6 +25,8 @@ type Speech struct {
 type WriteOp struct {
 	text string
 	path string
+	// mode："" = append（board.md，append-only）；"overwrite" = 临时文件+rename 整写（meta.json 等）
+	mode string
 	done chan struct{} // 非空 = 等待落盘完成（接力串行读语义）
 }
 
@@ -42,22 +44,38 @@ func startBoardWriter() {
 
 func boardWriterLoop() {
 	for op := range writeCh {
-		f, err := os.OpenFile(op.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			if op.done != nil {
-				close(op.done)
-			}
-			continue
+		if op.mode == "overwrite" {
+			atomicWrite(op.path, op.text)
+		} else {
+			appendFile(op.path, op.text)
 		}
-		w := bufio.NewWriter(f)
-		_, _ = w.WriteString(op.text)
-		_ = w.Flush()
-		_ = f.Sync()
-		_ = f.Close()
 		if op.done != nil {
 			close(op.done)
 		}
 	}
+}
+
+// appendFile 追加写（board.md 专用，append-only，§2 规则 2）。
+func appendFile(path, text string) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	w := bufio.NewWriter(f)
+	_, _ = w.WriteString(text)
+	_ = w.Flush()
+	_ = f.Sync()
+	_ = f.Close()
+}
+
+// atomicWrite 临时文件 + rename 整写（照抄 saveKeys 模式）：
+// meta.json 等非 append-only 文件必须整写，绝不能与 board.md 共用 append 通道。
+func atomicWrite(path, text string) {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
 }
 
 // appendBoard 追加一节到 board.md（引擎唯一写入口）。
@@ -109,29 +127,34 @@ func atoi(s string) int {
 }
 
 // buildRelayContext 接力上下文视图：问题 + 前序全部发言（§3.1）。
-// 同一 speaker 多版本时取 rev 最大（§2 规则 3）。
+// 同一 speaker 多版本取最新：先比 round、再比 rev（§2 规则 3）。
+// 必须带 round：第 2 轮综合发言 rev=0 与第 1 轮 rev=0 同键，只比 rev 会两段都当最新。
 func buildRelayContext(question string, speeches []Speech) string {
 	var b strings.Builder
 	b.WriteString("# 讨论黑板\n\n## 问题\n" + question + "\n\n")
-	latest := map[string]int{}
+	latest := map[string][2]int{}
 	for _, s := range speeches {
-		if s.Rev > latest[s.Speaker] {
-			latest[s.Speaker] = s.Rev
+		cur := latest[s.Speaker]
+		if s.Round > cur[0] || (s.Round == cur[0] && s.Rev > cur[1]) {
+			latest[s.Speaker] = [2]int{s.Round, s.Rev}
 		}
 	}
 	for _, s := range speeches {
-		if s.Rev == latest[s.Speaker] {
+		if [2]int{s.Round, s.Rev} == latest[s.Speaker] {
 			b.WriteString(s.Body + "\n\n")
 		}
 	}
 	return b.String()
 }
 
-// writeMeta 写 meta.json（走同一写者通道，串行落盘）。
+// writeMeta 写 meta.json（原子整写：临时文件+rename，绝不与 board.md 共用 append 通道；
+// 等待落盘完成，保证下一次读能拿到本次基线）。
 func writeMeta(dir string, m map[string]any) {
 	startBoardWriter()
 	data, _ := json.MarshalIndent(m, "", "  ")
-	writeCh <- WriteOp{text: string(data) + "\n", path: filepath.Join(dir, "meta.json")}
+	done := make(chan struct{})
+	writeCh <- WriteOp{text: string(data) + "\n", path: filepath.Join(dir, "meta.json"), mode: "overwrite", done: done}
+	<-done
 }
 
 // sessions 根目录：绿色版 = exe 同目录 sessions/。

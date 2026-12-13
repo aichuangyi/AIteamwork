@@ -33,3 +33,28 @@ func TestSubscribeReplaysBacklog(t *testing.T) {
 		t.Fatalf("全量补发 seq 错误: %v，期望 [1 2 3]", all)
 	}
 }
+
+// P1-2：hub 裁剪到 2000 条后，seq 仍唯一递增（裁剪不动独立计数器）。
+func TestHubSeqUniqueAfterTrim(t *testing.T) {
+	h := &hub{clients: map[*hubClient]struct{}{}}
+	const n = 2005
+	seen := make(map[int]struct{}, n)
+	last := 0
+	for i := 0; i < n; i++ {
+		e := h.publish("delta", map[string]any{"i": i})
+		if e.Seq <= last {
+			t.Fatalf("seq 未递增：第 %d 条 seq=%d（上一条 %d）", i, e.Seq, last)
+		}
+		if _, dup := seen[e.Seq]; dup {
+			t.Fatalf("seq 重复：%d", e.Seq)
+		}
+		seen[e.Seq] = struct{}{}
+		last = e.Seq
+	}
+	if len(h.log) != 2000 {
+		t.Fatalf("log 应裁剪到 2000，实际 %d", len(h.log))
+	}
+	if h.log[0].Seq != 6 || h.log[len(h.log)-1].Seq != 2005 {
+		t.Fatalf("裁剪后首尾 seq 错误：%d..%d", h.log[0].Seq, h.log[len(h.log)-1].Seq)
+	}
+}

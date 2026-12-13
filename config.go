@@ -15,34 +15,34 @@ type AppConfig struct {
 }
 
 type Settings struct {
-	Mode            string  `json:"mode"`              // relay | roundtable
-	MaxRounds       int     `json:"maxRounds"`
-	EnableRevision  bool    `json:"enableRevision"`    // 接力第 2 轮修订（可配）
-	TurnOrder       string  `json:"turnOrder"`         // parallel | serial（M1 接力恒串行）
-	ContextStrategy string  `json:"contextStrategy"`   // full | last（M1 接力恒 full）
-	HistoryTurns    int     `json:"historyTurns"`
-	IncludeReasoning bool  `json:"includeReasoning"`
-	Language        string  `json:"language"`
-	TimeoutSec      int     `json:"timeoutSec"`
-	Retries         int     `json:"retries"`
+	Mode             string `json:"mode"`             // relay | roundtable
+	MaxRounds        int    `json:"maxRounds"`        // 暂不生效（M1 接力固定 2 轮）
+	EnableRevision   bool   `json:"enableRevision"`   // 接力第 2 轮修订（可配）
+	TurnOrder        string `json:"turnOrder"`        // 暂不生效（M1 接力恒串行）
+	ContextStrategy  string `json:"contextStrategy"`  // 暂不生效（M1 接力恒 full）
+	HistoryTurns     int    `json:"historyTurns"`     // 暂不生效
+	IncludeReasoning bool   `json:"includeReasoning"` // 暂不生效
+	Language         string `json:"language"`
+	TimeoutSec       int    `json:"timeoutSec"`
+	Retries          int    `json:"retries"` // 暂不生效
 }
 
 // ModelConf 是 config.json 里的一项（不含明文 key）。
 type ModelConf struct {
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	Provider      string  `json:"provider"` // openai | anthropic | gemini
-	BaseURL       string  `json:"baseUrl"`
-	Model         string  `json:"model"`
-	KeyRef        string  `json:"keyRef"`
-	Persona       string  `json:"persona"` // proposer | reviewer | synthesizer
-	Temp          float64 `json:"temp"`     // -1 = 不发送 temperature
-	ContextWindow int     `json:"contextWindow"`
-	PriceIn       float64 `json:"priceIn"`  // 元/百万 token，0 = 不计费
-	PriceOut      float64 `json:"priceOut"`
-	SupportsSystem     bool `json:"supportsSystem"`
-	SupportsTemperature bool `json:"supportsTemperature"`
-	HasReasoning       bool `json:"hasReasoning"`
+	ID                  string  `json:"id"`
+	Name                string  `json:"name"`
+	Provider            string  `json:"provider"` // openai | anthropic | gemini
+	BaseURL             string  `json:"baseUrl"`
+	Model               string  `json:"model"`
+	KeyRef              string  `json:"keyRef"`
+	Persona             string  `json:"persona"` // proposer | reviewer | synthesizer
+	Temp                float64 `json:"temp"`    // -1 = 不发送 temperature
+	ContextWindow       int     `json:"contextWindow"`
+	PriceIn             float64 `json:"priceIn"` // 元/百万 token，0 = 不计费
+	PriceOut            float64 `json:"priceOut"`
+	SupportsSystem      bool    `json:"supportsSystem"`
+	SupportsTemperature bool    `json:"supportsTemperature"`
+	HasReasoning        bool    `json:"hasReasoning"`
 }
 
 // configPath 配置文件在 exe 同目录（绿色版：不写系统目录）。

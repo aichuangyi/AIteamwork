@@ -6,3 +6,4 @@ config.json
 keys.dat
 sessions/
 *.log
+*.exe

@@ -70,11 +70,11 @@ func fillAPIKeys(models []ModelConf) []ModelConfig {
 			BaseURL: m.BaseURL, Model: m.Model,
 			Persona: m.Persona, Temp: m.Temp,
 			ContextWindow: m.ContextWindow,
-			PriceIn: m.PriceIn, PriceOut: m.PriceOut,
+			PriceIn:       m.PriceIn, PriceOut: m.PriceOut,
 			Caps: Capabilities{
-				SupportsSystem: m.SupportsSystem,
+				SupportsSystem:      m.SupportsSystem,
 				SupportsTemperature: m.SupportsTemperature,
-				HasReasoning: m.HasReasoning,
+				HasReasoning:        m.HasReasoning,
 			},
 		}
 		keysMu.RLock()
