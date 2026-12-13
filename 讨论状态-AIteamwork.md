@@ -39,7 +39,7 @@
 - [x] 审核 M4 切片 1（e08856f + a5e7359）：独立探针验证 P2 少数派逐条披露（数据/渲染/导出/事件）、§4.1 parked 披露、P3 Round 0 已忽略提示均通过；52 顶层 PASS、exe 7,107,584 B 含 0.4.0
 
 ### 未解决项与下一步
-- 下一刀建议「重试与缺席处理」，开工前需明确四条口径：缺席者计入分母并进少数派、重试共享同一超时预算、重试只在 engine 层且不重复写黑板、连续缺席交用户决定而非自动剔除。
+- 重试与缺席（d05ba1e）引擎层已达标：四条口径中三条实测闭环（分母/共享预算/只在 engine 重试），第四条（连续缺席只提示）实测出 absent_decision；仍缺三项：未收敛路径的缺席披露（P2）、新行为落成仓库单测、UI 接 retry/absent/absent_decision。后续：补 P2 + 测试 + UI → 升 0.5.0 重出 exe。
 
 ### 关键证据及证据分析
 - `D:\桌面\Freetoken Router\go.mod:1-12` 与 `build.bat`、`ui.go:18-25`、`ui/` 目录：确认栈与打包方式。
@@ -66,6 +66,8 @@
 - 【M4 切片 1 落实：P2 少数派披露 + P3 Round 0 提示 + §4.1 parked 披露（pi）】①P2：`ConvergenceResult` 加 `Minority []MinorityOpinion{Speaker,Verdict,Reason}`，`collectMinority` 遍历在场模型——DISAGREE 取其 `objections` 首条 reason 原话、解析失败标「解析失败」、校验失败标「无效」（与分母口径同源：不投有效 AGREE 的一律进少数派）；`renderMinority` 仅在 label 前缀「多数共识」时输出 `## 保留意见（少数派）`（全体共识允许省略），显示名缺失回退 id。②§4.1：`renderParked` 输出 `## 保留分歧（未获提出方确认，已转 parked，共 N 条）` + 明细，`ledger.parkedIssues()` 此前完全没有披露出口，本次一并接上。③P3：Round 0 分支复用 `validateVerdictShape(v, m.ID, 0, present)` 取 notes，非空才 publish `verdict: "已忽略"`，避免给每个模型加无谓徽章。④落盘与导出：`mergeMeta` 写 `minorityMd`/`parkedMd`（非空才写），`/api/export` paste 分支追加这两段（full 走 board.md 全文不变）；`convergence` 事件带 `minority`（`wireMinority` 附显示名）与未收敛时的 `parkedCount`。⑤UI：`#minorityBox` 渲染少数派逐条（名 + 表态 + 异议）+ parked 条数，`已忽略` 徽章新增 `v-note`（灰）不再误报红色，新一轮开始时清空披露框。⑥新增 4 个测试函数（`TestMinorityDisclosure`/`TestMinorityEmptyOnUnanimous`/`TestRenderMinority`/`TestRenderParked`）：多数共识 5 家→3 AGREE+1 DISAGREE+1 校验失败 → 披露 2 条且 reason 为模型原话、全体共识无明细、前缀/空列表/回退 id、parked 空与非空。⑦新增 `TestExportPasteIncludesDisclosure`：往 meta 写入 `minorityMd`/`parkedMd` 后走 `/api/export`，实测返回文本与 `export-paste.md` 均含少数派异议与 parked 明细（此前只写 meta 不导出等于没披露）。全量回归：gofmt 干净、build/vet 通过、node --check 通过、**52 顶层 PASS** 全过；exe 重出 `dist\aiteamwork.exe` **7,107,584 B**（内嵌 0.4.0，里程碑内修复不升版本）。
 - 【M4 切片 1 复验（搭子）】① P2 数据：N=4 三家同意 → Total=4/AGREE=3、Minority=[model-4 DISAGREE「成本估算不成立」]；N=5 三家同意 → Minority 2 条；全票一致 → Minority 空且 renderMinority 返回空。② 渲染：`## 保留意见（少数派）` + 「审查者（DISAGREE）：成本估算不成立」；`## 保留分歧（…共 1 条）` + I1 明细，open 议题不混入。③ 导出：伪造会话 meta 后走 /api/export paste，返回正文与 export-paste.md 均含少数派异议与 parked 明细且两者一致。④ P3：实测收到 `verdict:"已忽略"` + notes 事件。⑤ 守卫与回归：present=0 不收敛；N=3 一家解析失败仍不收敛（弃权即通过未回归）、两家校验失败时 AGREE 降为 1；未收敛路径 openIssues=1/lastRound=2 不变；正常收敛 7 段/请求 7。⑥ 静态：gofmt 空、build/vet/node --check 干净、52 顶层 PASS（与 pi 报数一致）、exe 7,107,584 B 含 0.4.0×2。
 - 【自纠（本轮）】我首版探针误判「N=4 一家解析失败不应收敛」——严格多数 3/4 本就应收敛，且失败者以「解析失败」进少数派，属正确设计；已改写断言并补 N=3 全员防线用例，不计缺陷。
+- 【M4 切片 2 复验（搭子，d05ba1e）】① 接力单模型 500：尝试 3 次（含首次）、retry 事件 2、absent 事件 1、终态 done、黑板仅成功者 1 段、meta.absent 记录 model-1。② 上游 200 空正文：同样重试 3 次、不写空段。③ 接力全员缺席 → 终态 error、absent 事件 2。④ 圆桌 N=3 一家缺席 → 不收敛（分母未缩）、absent_decision 在连续 2 轮触发、重试事件 6（每轮 2 次 × 3 轮）、黑板 7 段。⑤ 圆桌 N=4 一家缺席 + 3 AGREE → 多数共识（3/4，1 位保留意见）、minorityMd=「model-2（缺席）：本轮缺席（HTTP 500…），视同 DISAGREE」，导出同带。静态：gofmt/build/vet/node --check 干净、52 顶层 PASS。
+- 【M4 切片 2 缺口（搭子）】P2≫ 未收敛路径的缺席不可见：实测 meta 键无 minorityMd 也无 absent（roundtable 未 mergeMeta absent，只有 relay 写），/api/export paste 仅 127 字符 board 内容、不提任何模型缺席——而这正是“缺席导致未能全员同意”最需说明的场景。修法：roundtable 收尾统一 mergeMeta(absent)，未收敛的 convergence 事件/导出附“缺席说明”。另有自邪：我首版探针问句文本含“缺席”二字，曾把导出断言判成假阳性，已改中性问句重测。
 
 ### 工具使用与问题反馈
 - 无阻塞。
@@ -73,3 +75,12 @@
 ### 中间产物与文档
 - `D:\桌面\AIteamwork\开发文档.md`（v0.3，交付物）
 - 本文件仅为讨论状态记录，不交付。
+
+### M4 切片 2（重试与缺席）证据 — pi
+- [x] 引擎层：`maxSpeakAttempts=3`（共享同一超时预算、只重试零 delta 失败、黑板仅成功路径写一次）；relay 与 roundtable 均改为「缺席标注继续」，全员缺席才判 error。
+- [x] 口径落地：缺席计入分母（`len(present)`）、视同 DISAGREE、经 `applyAbsentMinority` 进少数派；`absentSuggestRounds=2` 只 publish `absent_decision`，不自动剔除。
+- [x] 搭子 P2 修复：roundtable 收尾 `mergeMeta({"absent":..., "absentMd":...})`，`renderAbsent` 独立成段「缺席说明」，未收敛的 convergence 载荷带 `absent`，`/api/export` paste 追加 `absentMd`（路由级测试锁定）。
+- [x] UI：接 `retry`/`absent`/`absent_decision`；列标灰「本轮缺席」+原因、不隐藏列；披露框分色 `DISAGREE`（红）/`未表态`与`缺席`（灰）。
+- [x] 测试：`TestRelayRetryExhaustedThenAbsent`、`TestRetryEmptyResponseNotWritten`、`TestRelayAllAbsentIsError`、`TestRoundtableAbsentKeepsDenominatorAndDiscloses`、`TestApplyAbsentMinority`；`TestExportPasteIncludesDisclosure` 增 `absentMd` 断言。**57 顶层 PASS，0 FAIL/SKIP（7.9s）**。
+- [x] 文档 §3.4「重试与缺席」写死四条口径 + 重试参数 + 披露措辞区分。
+- [x] 版本 0.5.0，exe 重出 `dist\aiteamwork.exe` **7,142,912 B**（内嵌 0.5.0×2、`absent_decision` 在二进制中、无 0.4.0 残留）。

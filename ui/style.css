@@ -382,3 +382,15 @@ button.danger:hover { background: rgba(248,81,73,.12); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--bg-4); border-radius: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* §3.4 缺席：列标灰 + 徽章；披露框里「未表态」「缺席」与「保留意见」分色 */
+.col-verdict.v-absent { color: var(--muted); border-color: rgba(110,118,129,.5); font-style: italic; }
+.col.is-absent { opacity: .55; }
+.col.is-absent .col-body { opacity: .7; }
+.minority .minority-row.m-disagree { color: #e06c75; }
+.minority .minority-row.m-disagree b { color: #e06c75; }
+.minority .minority-row.m-note,
+.minority .minority-row.m-absent { color: var(--muted); }
+.minority .minority-row.m-note b,
+.minority .minority-row.m-absent b { color: var(--muted); font-weight: 600; }
+.minority .minority-row.m-absent .minority-verdict { opacity: .8; }

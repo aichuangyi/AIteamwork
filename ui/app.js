@@ -379,7 +379,24 @@ function handleEvent(e) {
       }
       // §6 少数派强制披露 / §4.1 parked 披露：不能只显示 label
       showMinority(d.minority, d.parkedCount);
+      showAbsent(d.absent);
       break;
+    case "retry": {
+      const c = state.columns[d.speaker];
+      if (c && c.stateEl) {
+        c.stateEl.textContent = `重试 ${d.attempt}/${d.max}（${d.message || ""}）`;
+      }
+      break;
+    }
+    case "absent": {
+      markAbsent(d.speaker, d.name, d.message);
+      break;
+    }
+    case "absent_decision": {
+      showRoundBanner(`${d.name || d.speaker} 连续 ${d.rounds} 轮缺席：是否移出本场讨论由你决定（引擎不自动剔除）`);
+      toast(`${d.name || d.speaker} 连续 ${d.rounds} 轮缺席`, true);
+      break;
+    }
     case "speaker_start":
       ensureColumn(d.speaker, d.name, d.round, d.rev);
       setActive(d.speaker, true);
@@ -494,7 +511,8 @@ function showVerdict(speaker, verdict, notes) {
   const v = String(verdict || "");
   c.verdictEl.textContent = v === "AGREE" ? "AGREE" : v === "DISAGREE" ? "DISAGREE" : v === "" ? "" : v;
   c.verdictEl.className = "col-verdict " +
-    (v === "AGREE" ? "v-agree" : v === "DISAGREE" ? "v-disagree" : v === "已忽略" ? "v-note" : "v-invalid");
+    (v === "AGREE" ? "v-agree" : v === "DISAGREE" ? "v-disagree" : v === "已忽略" ? "v-note"
+      : v === "缺席" ? "v-absent" : "v-invalid");
   c.verdictEl.hidden = v === "";
   const list = Array.isArray(notes) ? notes.filter(Boolean) : [];
   c.verdictEl.title = list.length ? list.join("\n") : "";
@@ -514,7 +532,8 @@ function showMinority(list, parkedCount) {
     box.appendChild(h);
     items.forEach((m) => {
       const row = document.createElement("div");
-      row.className = "minority-row";
+      row.className = "minority-row " +
+        (String(m.verdict || "") === "DISAGREE" ? "m-disagree" : "m-note");
       const who = document.createElement("b");
       who.textContent = m.name || m.speaker || "";
       row.appendChild(who);
@@ -675,3 +694,45 @@ document.addEventListener("DOMContentLoaded", () => {
   bindUI();
   loadConfig().catch((err) => toast("配置加载失败：" + err.message, true));
 });
+
+// 缺席（§3.4）：该列标灰显示「本轮缺席」+ 原因；绝不隐藏该列（隐藏等于悄悄改分母）。
+function markAbsent(speaker, name, message) {
+  ensureColumn(speaker, name, null, null);
+  const c = state.columns[speaker];
+  if (!c) return;
+  if (c.stateEl) c.stateEl.textContent = "本轮缺席";
+  if (c.verdictEl) {
+    c.verdictEl.textContent = "缺席";
+    c.verdictEl.className = "col-verdict v-absent";
+    c.verdictEl.hidden = false;
+    c.verdictEl.title = message || "";
+  }
+  if (c.root) c.root.classList.add("is-absent");
+}
+
+// 缺席说明（与「保留意见」区分：缺席=没说话，DISAGREE=反对）。
+function showAbsent(list) {
+  const box = $("minorityBox");
+  if (!box) return;
+  const items = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (!items.length) return;
+  const h = document.createElement("div");
+  h.className = "minority-title";
+  h.textContent = "缺席说明（未表态，已计入分母）";
+  box.appendChild(h);
+  items.forEach((m) => {
+    const row = document.createElement("div");
+    row.className = "minority-row m-absent";
+    const who = document.createElement("b");
+    who.textContent = m.name || m.speaker || "";
+    const tag = document.createElement("span");
+    tag.className = "minority-verdict";
+    tag.textContent = "缺席";
+    const why = document.createElement("span");
+    why.className = "minority-reason";
+    why.textContent = m.message || "";
+    row.append(who, tag, why);
+    box.appendChild(row);
+  });
+  box.hidden = false;
+}

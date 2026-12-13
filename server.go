@@ -390,6 +390,9 @@ func newMux(port int) *http.ServeMux {
 			if extra := asString(meta["parkedMd"]); extra != "" {
 				text = strings.TrimRight(text, "\n") + "\n\n" + extra
 			}
+			if extra := asString(meta["absentMd"]); extra != "" {
+				text = strings.TrimRight(text, "\n") + "\n\n" + extra
+			}
 			_ = os.WriteFile(filepath.Join(dir, "export-paste.md"), []byte(text), 0o644)
 		}
 		writeJSON(w, map[string]any{"text": text})

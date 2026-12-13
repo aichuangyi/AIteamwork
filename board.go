@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -270,4 +271,23 @@ func newSessionDir() string {
 	// 避免 board.md/meta.json/ledger.json 跨会话污染。
 	name := fmt.Sprintf("%s-%d", time.Now().Format("20060102-150405"), atomic.AddUint64(&sessionSeq, 1))
 	return filepath.Join(sessionsRootFn(), name)
+}
+
+// renderAbsent 缺席说明（§3.4）：未收敛时 renderMinority 不出文本，
+// 若不单独披露缺席者，导出会让用户以为所有模型都参与过讨论。
+func renderAbsent(absent map[string]string, names map[string]string) string {
+	if len(absent) == 0 {
+		return ""
+	}
+	ids := make([]string, 0, len(absent))
+	for id := range absent {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var b strings.Builder
+	b.WriteString("## 缺席说明（未参与本轮，视同未表态，已计入分母）\n\n")
+	for _, id := range ids {
+		fmt.Fprintf(&b, "- **%s**：%s\n", displayName(id, names), absent[id])
+	}
+	return b.String()
 }

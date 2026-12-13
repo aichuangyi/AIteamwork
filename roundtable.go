@@ -147,6 +147,9 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 
 	// 少数派与 parked 的披露文本（§6 多数共识必须逐个列；§4.1 parked 必须披露条数与明细）
 	minorityMd := renderMinority(lastRes.Label, lastRes.Minority, names)
+	// 缺席说明独立成段（搭子 P2）：未收敛时 renderMinority 不输出，
+	// 若不单独披露，用户会以为所有模型都参与过讨论。
+	absentMd := renderAbsent(absent, names)
 	parkedMd := renderParked(ledger.parkedIssues())
 	finalRound := maxRounds + 1
 	if converged {
@@ -164,6 +167,7 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 			"converged": false, "label": "", "open": ledger.openCount(),
 			"issues":      openIssuesList(ledger),
 			"minority":    wireMinority(lastRes.Minority, names),
+			"absent":      wireAbsent(absent, names),
 			"parkedCount": len(ledger.parkedIssues()),
 		})
 		if !speakSynthesis(ctx, s, models, finalRound, cfg, hub, ledger,
@@ -182,6 +186,13 @@ func runRoundtable(ctx context.Context, s *Session, cfg *AppConfig) {
 	if parkedMd != "" {
 		patch["parkedMd"] = parkedMd
 	}
+	if absentMd != "" {
+		patch["absentMd"] = absentMd
+	}
+	if len(absent) > 0 {
+		patch["absent"] = absent
+	}
+	mergeMeta(s.Dir, patch)
 	mergeMeta(s.Dir, patch)
 	finishAs(s, "done", hub)
 }
@@ -475,4 +486,14 @@ func applyAbsentMinority(res *ConvergenceResult, absent map[string]string) {
 		res.Minority = append(res.Minority, MinorityOpinion{Speaker: id, Verdict: "缺席", Reason: reason})
 	}
 	sort.Slice(res.Minority, func(i, j int) bool { return res.Minority[i].Speaker < res.Minority[j].Speaker })
+}
+
+// wireAbsent 缺席者的 UI 载荷（带显示名与原因，顺序稳定）。
+func wireAbsent(absent map[string]string, names map[string]string) []map[string]any {
+	out := make([]map[string]any, 0, len(absent))
+	for id, msg := range absent {
+		out = append(out, map[string]any{"speaker": id, "name": displayName(id, names), "message": msg})
+	}
+	sort.Slice(out, func(i, j int) bool { return asString(out[i]["speaker"]) < asString(out[j]["speaker"]) })
+	return out
 }

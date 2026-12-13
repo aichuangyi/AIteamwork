@@ -204,6 +204,7 @@ func TestExportPasteIncludesDisclosure(t *testing.T) {
 		"id": sid, "question": "如何评估？", "mode": "roundtable",
 		"minorityMd": "## 保留意见（少数派）\n\n- model-2（DISAGREE）：成本被低估\n",
 		"parkedMd":   "## 保留分歧（未获提出方确认，已转 parked，共 1 条）\n\n- I2（提出方 model-3，第 2 轮）：成本 < 0.1 元\n",
+		"absentMd":   "## 缺席说明（未参与本轮，视同未表态，已计入分母）\n\n- model-2：HTTP 500\n",
 	})
 
 	mux := newMux(8238)
@@ -221,7 +222,7 @@ func TestExportPasteIncludesDisclosure(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"保留意见（少数派）", "成本被低估", "已转 parked，共 1 条", "I2"} {
+	for _, want := range []string{"保留意见（少数派）", "成本被低估", "已转 parked，共 1 条", "I2", "缺席说明", "HTTP 500"} {
 		if !strings.Contains(resp.Text, want) {
 			t.Fatalf("paste 导出缺少披露内容 %q: %q", want, resp.Text)
 		}
