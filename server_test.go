@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -85,5 +88,99 @@ func TestAllowLocalOnlySameOriginPort(t *testing.T) {
 	w := httptest.NewRecorder()
 	if !allowLocalOnly(w, req, 8237) {
 		t.Fatal("allowLocalOnly 应放行同源同端口请求")
+	}
+}
+
+// M2：POST /api/export 路由级验证——paste 剥锚点、full 保全文（也剥锚点）、
+// 双文件落盘、路径穿越与不存在会话均被拒。
+func TestExportRoute(t *testing.T) {
+	dir := t.TempDir()
+	orig := sessionsRootFn
+	sessionsRootFn = func() string { return dir }
+	defer func() { sessionsRootFn = orig }()
+
+	sid := "test-export-1"
+	sessionDir := filepath.Join(dir, sid)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	board := "# 讨论黑板\n\n## 问题\n如何评估推理能力？\n\n" +
+		"<!-- at:round=1 speaker=a role=proposer -->\n方案甲：分维度评测。\n\n" +
+		"<!-- at:round=1 speaker=b role=reviewer -->\n反驳：维度权重没定。\n\n"
+	if err := os.WriteFile(filepath.Join(sessionDir, "board.md"), []byte(board), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeMeta(sessionDir, map[string]any{"id": sid, "question": "如何评估推理能力？", "mode": "relay"})
+
+	mux := newMux(8237)
+	post := func(format string) (int, string) {
+		req := httptest.NewRequest(http.MethodPost, "/api/export",
+			strings.NewReader(`{"sessionID":"`+sid+`","format":"`+format+`"}`))
+		req.Host = "127.0.0.1:8237"
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+
+	// paste：剥锚点、保留问题 + 各方立场
+	code, body := post("paste")
+	if code != http.StatusOK {
+		t.Fatalf("paste export status = %d, body = %s", code, body)
+	}
+	var resp struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(body), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(resp.Text, "<!-- at:") {
+		t.Fatalf("paste 导出应剥掉锚点: %q", resp.Text)
+	}
+	if !strings.Contains(resp.Text, "如何评估推理能力？") || !strings.Contains(resp.Text, "方案甲") || !strings.Contains(resp.Text, "反驳") {
+		t.Fatalf("paste 导出缺问题或立场: %q", resp.Text)
+	}
+	if _, err := os.Stat(filepath.Join(sessionDir, "export-paste.md")); err != nil {
+		t.Fatalf("export-paste.md 未落盘: %v", err)
+	}
+
+	// full：完整记录（正文保留、锚点剥掉）
+	code, body = post("full")
+	if code != http.StatusOK {
+		t.Fatalf("full export status = %d, body = %s", code, body)
+	}
+	var resp2 struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(body), &resp2); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resp2.Text, "反驳：维度权重没定。") {
+		t.Fatalf("full 导出缺发言正文: %q", resp2.Text)
+	}
+	if strings.Contains(resp2.Text, "<!-- at:") {
+		t.Fatalf("full 导出应剥掉锚点: %q", resp2.Text)
+	}
+	if _, err := os.Stat(filepath.Join(sessionDir, "export-full.md")); err != nil {
+		t.Fatalf("export-full.md 未落盘: %v", err)
+	}
+
+	// 路径穿越被拒
+	req := httptest.NewRequest(http.MethodPost, "/api/export",
+		strings.NewReader(`{"sessionID":"../escape","format":"paste"}`))
+	req.Host = "127.0.0.1:8237"
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "非法会话 id") {
+		t.Fatalf("路径穿越未被拒绝: status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// 不存在的会话
+	req = httptest.NewRequest(http.MethodPost, "/api/export",
+		strings.NewReader(`{"sessionID":"nope","format":"paste"}`))
+	req.Host = "127.0.0.1:8237"
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "error") {
+		t.Fatalf("不存在会话应返回 error: status=%d body=%s", w.Code, w.Body.String())
 	}
 }

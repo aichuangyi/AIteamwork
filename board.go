@@ -217,7 +217,10 @@ func sessionsRoot() string {
 	return filepath.Join(filepath.Dir(exe), "sessions")
 }
 
+// sessionsRootFn 可替换（测试注入会话根目录用，与 newSessionDirFn 同模式）。
+var sessionsRootFn = sessionsRoot
+
 func newSessionDir() string {
 	name := time.Now().Format("20060102-150405")
-	return filepath.Join(sessionsRoot(), name)
+	return filepath.Join(sessionsRootFn(), name)
 }

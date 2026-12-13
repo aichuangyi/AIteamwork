@@ -280,7 +280,7 @@ func newMux(port int) *http.ServeMux {
 		if !allowLocalOnly(w, r, port) {
 			return
 		}
-		root := sessionsRoot()
+		root := sessionsRootFn()
 		entries, err := os.ReadDir(root)
 		if err != nil {
 			writeJSON(w, []any{})
@@ -335,7 +335,7 @@ func newMux(port int) *http.ServeMux {
 			http.NotFound(w, r)
 			return
 		}
-		data, err := os.ReadFile(filepath.Join(sessionsRoot(), sid, "board.md"))
+		data, err := os.ReadFile(filepath.Join(sessionsRootFn(), sid, "board.md"))
 		if err != nil {
 			writeJSON(w, map[string]any{"error": "会话不存在或无黑板: " + sid})
 			return
@@ -365,7 +365,7 @@ func newMux(port int) *http.ServeMux {
 			writeJSON(w, map[string]any{"error": "非法会话 id"})
 			return
 		}
-		dir := filepath.Join(sessionsRoot(), body.SessionID)
+		dir := filepath.Join(sessionsRootFn(), body.SessionID)
 		boardData, err := os.ReadFile(filepath.Join(dir, "board.md"))
 		if err != nil {
 			writeJSON(w, map[string]any{"error": "会话不存在或无黑板: " + body.SessionID})
