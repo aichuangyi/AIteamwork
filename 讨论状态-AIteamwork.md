@@ -95,3 +95,15 @@
 - [x] 根因定位：仓库根目录遗留旧 `aiteamwork.exe`（10,297,856 B，16:58:57，早于 UI 重构）——双击的是它，故看到旧「顶栏 + 三栏流」结构。现 `dist\aiteamwork.exe` 与根目录 exe 均已重出为 **7,156,224 B**（同一构建）。
 - [x] 运行时实测：启动 `dist\aiteamwork.exe`（PID 23920，PORT 11357）→ GET `/` 含 `id="sidebar"`/`id="btnNew"`/`id="sessionList"`/`id="main"`、`新建对话`×3、`最近会话`×2；GET `/ui/style.css` 含 `0 0 250px`；二进制串 `新建对话`×8、`最近会话`×8、`sessionList`×3、`side-collapsed`×2、`只读回看`×2、`0.5.0`×3、`0.4.0`×0；POST `/api/quit` 返回 200 且进程退出。
 - [x] 提交 `2b47827`（UI 左右结构 + meta 竞态修复 + 文档 §9）已推送 `origin/main`。
+### 「模型 / 设置」拆分证据 — pi
+- [x] 侧栏 foot 拆两入口：`#btnModels`（◇ 模型）/ `#btnSettings`（⚙ 设置）；两抽屉 `#modelPanel` / `#settingsPanel` 同宽 `flex: 0 0 460px`、`showPanel(id)` 保证同一时刻只开一个、入口按钮高亮。
+- [x] 模型面板只放基础信息：`#N 名称` + Key 徽章 + 移除、名称、Provider / 人设、请求地址（BaseURL）、模型名 + **拉取清单**、输入/输出价、Key 行（保存 Key / 测试连通）；「移除」在只剩 3 个时禁用、`#btnAddModel` 到 6 个禁用，`saveModels` 双向前置校验。
+- [x] 设置面板：主题（深/亮）、界面语言（中/英）、三档缩放、启动即折叠侧栏、隐藏费用条、单次超时、最大轮数、模型发言语言、第 2 轮修订（圆桌时隐藏）、数据目录 + 一键打开配置/会话目录、版本号；外观类 change 即时生效，「保存设置」才落盘。
+- [x] 后端：`Settings` 增 `theme`/`uiLang`/`zoom`/`sidebarCollapsed`/`hideCost`（默认 dark/zh/md/false/false，`loadConfig` 兜底老配置）；`POST /api/models/list`（OpenAI 兼容 `/models`，20s 超时，允许请求体带 baseUrl/key 先拉后存，未知 id 报「找不到这个模型」）；`POST /api/open-dir`（app / sessions）；`GET /api/config` 增 `dataDir`；开跑门槛 2 → 3（文案「至少需要 3 个填了 API Key 的模型（当前 N 个）」）。
+- [x] 修 `ui/app.js` 结构事故：多 op 编辑串行导致 `buildModelCard` 的 `}` 落位错误 + 删掉 `listBox.innerHTML = ""`；已按行号复验（`buildModelCard` 317 行闭合、`buildKeyRow` / `attachListFetch` 为顶层），补回清空逻辑防重复拉取叠加下拉。`node --check` OK；`grep` 校验 48 个 `$("id")` 全部在 HTML 中存在，42 个 `data-i18n` / `data-i18n-ph` 键中英双语齐全。
+- [x] 静态与测试：`gofmt -l` 空、`go vet` OK、`go test -v -count=1` **57 顶层 PASS / 0 FAIL / 0 SKIP**（7.9s，单跑）。
+- [x] 出包：`node --check` + `go build -ldflags "-s -w -H windowsgui"` → `dist\aiteamwork.exe` 与根目录 `aiteamwork.exe` 均 **7,197,696 B**（同一构建，两份一致）。
+- [x] 运行时实测（`dist\aiteamwork.exe`，随机端口）：GET `/` 200（`id="modelPanel"`、`id="settingsPanel"`、`AITEAMWORK_VERSION="0.5.0"`）；GET `/ui/style.css` 200（`data-theme="light"`、`460px`、`--zoom`）；GET `/api/config` → `theme=dark uiLang=zh zoom=md hideCost=false sidebarCollapsed=false dataDir=D:\桌面\AIteamwork\dist models=3`；POST `/api/models/list`（未知 id）→ `ok=false` + `找不到这个模型（id=nope）`；POST `/api/quit` → `ok=true`，进程退出。
+- [x] 浏览器实测（Tabbit/Playwright 读计算样式，非截图）：默认 dark `body bg rgb(13,17,23)`；点 ◇ 模型 → `#modelPanel` `display:flex` 宽 460、`#settingsPanel` `display:none`、讨论区 1209→749；点 ⚙ 设置 → 互斥反转；3 个模型时三个「移除」全 `disabled`、`#btnAddModel` 可用；缩放 lg → `body zoom 1.15`、侧栏 250×1.15=287、面板 529、`document.scrollWidth-clientWidth=0`（不溢出）；界面语言 en → `lang="en"`、`◇ Models` / `Settings` / `Appearance & language` / `Save settings` / 模型卡标签 `Name`，切回 zh 全部还原（含动态重建卡片）；亮色 `body bg rgb(255,255,255)`、面板 `rgb(246,248,250)`、文字 `rgb(31,35,40)`，切回 dark 复原；勾「隐藏费用条」→ `#costBar.hidden=true`；勾「启动即折叠侧栏」→ `#app.side-collapsed`、侧栏宽 0，☰ 展开回 250。
+- [x] 文档：§0 增 v1.2 变更行；§8 config 示例补 `theme`/`uiLang`/`zoom`/`sidebarCollapsed`/`hideCost` 并新增「模型数量与模型/设置分层」「拉取模型清单」两段；§9 侧栏改三入口 + 「右侧面板（两个入口）」条目替换旧「设置抽屉」描述。
+- [x] 提交 `860196d`（feat(ui): split settings into Models and Settings panels）已推送 `origin/main`。
