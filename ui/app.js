@@ -115,6 +115,9 @@ const I18N = {
     saveSettings: "保存设置",
     exportPaste: "复制可粘贴版", exportFull: "复制完整记录",
     askPlaceholder: "输入问题，Enter 发送，Shift+Enter 换行…",
+    keysErr: "API Key 与当前 Windows 用户不匹配（换用户/换机器后需重新填写）",
+    keysErrShort: "Key 与当前用户不匹配，需重新填写",
+    dupBaseURL: "警告：有模型共用同一请求地址（{url}），可能不是独立评审",
     send: "开始", stop: "停止",
   },
   en: {
@@ -147,6 +150,9 @@ const I18N = {
     exportPaste: "Copy summary", exportFull: "Copy full log",
     askPlaceholder: "Ask anything. Enter to send, Shift+Enter for a new line…",
     send: "Start", stop: "Stop",
+    keysErr: "API keys do not match the current Windows user (re-enter them after switching user/machine)",
+    keysErrShort: "Keys do not match the current user — re-enter them",
+    dupBaseURL: "Warning: models share the same endpoint ({url}); this may not be independent review",
   },
 };
 
@@ -264,13 +270,18 @@ async function openDir(target) {
     toast(L("打开目录失败：", "Cannot open folder: ") + err.message, true);
   }
 }
-
 function loadConfig() {
   return api("/api/config").then((cfg) => {
     state.config = cfg;
     applyPrefs();      // 先落外观/语言（含 data-i18n 静态文案），再画两个面板
     renderModels();
     renderSettings();
+    // DPAPI 解密失败（换用户/换机器）：keysError 上报，UI 明确提示重填（§8 代价说明）
+    if (cfg.keysError) {
+      const hint = $("modelSavedHint");
+      if (hint) hint.textContent = L(I18N.zh.keysErrShort, I18N.en.keysErrShort);
+      toast(L(I18N.zh.keysErr, I18N.en.keysErr), true);
+    }
   });
 }
 
@@ -569,9 +580,15 @@ function syncSettingsFromUI() {
 async function persistConfig(hintEl, okMsg) {
   syncSettingsFromUI();
   try {
-    await api("/api/config", { method: "POST", body: JSON.stringify(state.config) });
+    const resp = await api("/api/config", { method: "POST", body: JSON.stringify(state.config) });
     if (hintEl) hintEl.textContent = L("已保存 ", "Saved ") + new Date().toLocaleTimeString();
     toast(okMsg);
+    // 同 baseUrl 告警（§7.4 决策 8）：重复的非本地端点提示「可能不是独立评审」
+    const dups = resp && resp.dupBaseURLs;
+    if (Array.isArray(dups) && dups.length) {
+      const tpl = UI_LANG === "en" ? I18N.en.dupBaseURL : I18N.zh.dupBaseURL;
+      dups.forEach((u) => toast(tpl.replace("{url}", u), true));
+    }
     return true;
   } catch (err) {
     toast(L("保存失败：", "Save failed: ") + err.message, true);
