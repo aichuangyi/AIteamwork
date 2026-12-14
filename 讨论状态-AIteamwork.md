@@ -187,3 +187,13 @@
 - [x] 措辞纠正：keysError 实际是 toast + `modelSavedHint` 文案（`index.html` 无独立横幅元素），此前汇报「横幅」表述不准确，已纠正。
 - [x] 验证：`gofmt -l` 干净、`go vet` 0、`go test -count=1 -v` **63 顶层 PASS / 0 FAIL**（62 + 1 新增）；`build.bat` 端到端全绿（revision=3a8cadf 与 HEAD 一致）。
 - [x] 提交 `3a8cadf`（fix: clear keysLoadErr on save, report JSON corruption, exact host match for local URL，4 files, 45+/6-）已推送 origin/main（`12452ec..3a8cadf main -> main`）。
+
+### M5 绿色版打包证据 — pi（v0.7.0，M5 完成）
+- [x] 交付物：`README.md`（用户文档 134 行：快速开始 / 绿色版说明 / 两种模式 / config.json 与 keys.dat 说明 / 界面入口 / 导出 / 回看 / FAQ / 技术栈 / 构建 / 许可）；`CHANGELOG.md`（版本历史 0.1.0→0.7.0，逐里程碑记录 Added/Fixed/Changed）；`pack.bat`（调 build.bat → 复制 exe + README + CHANGELOG 到 TEMP 临时目录 → SHA256 → Compress-Archive 出 `AIteamwork-v%VER%.zip`，版本号从 version.go `findstr` 取单源）。
+- [x] `.gitignore` 补 `AIteamwork-v*.zip`（zip 产物不入库，与 dist/ 同口径）。
+- [x] 版本升 0.7.0：`version.go` 单源 + 注释记录里程碑链；`开发文档.md` §11 M5 行标记完成（pack.bat 出 AIteamwork-v0.7.0.zip，内含 exe + README + CHANGELOG + exe.sha256）。
+- [x] `pack.bat` 端到端（HEAD 干净后）：`build.bat` 全绿——两份二进制均 carries version 0.7.0、`[OK] version self-check passed: 0.7.0`、`[OK] vcs provenance check passed, revision=699027e7a324aa1a4d1d955f89cb213e436ab4fa`（与 HEAD 一致）；zip 生成 `AIteamwork-v0.7.0.zip` **3,066,646 B**，条目 4 个：`aiteamwork.exe`（7,592,960 B）/ `aiteamwork.exe.sha256` / `CHANGELOG.md` / `README.md`。
+- [x] M5 验收实测（解压到全新目录 `TEMP\ait-verify-07`）：① 双击可用——进程起来（PID 18032）、随机端口 1596 监听、GET `/` 200（12,903 字节 UI 正常加载）；② 无配置文件时自动生成模板——GET `/api/config` 200 返回 3 个默认模型（提案者/审查者/综合者，deepseek-chat），`config.json` 自动落在 exe 同级目录（绿色版要求：配置、Key、会话全在 exe 同级）；③ `POST /api/quit` 200 → 进程干净退出（code=0，无残留）；④ `aiteamwork.exe.sha256` 与解压后 exe 实际 SHA256 逐字符一致（`0a485f3e…73cfd`）。
+- [x] 全量回归：`go test -count=1 -v` **63 顶层 PASS / 0 FAIL**、`go test -count=1 .` → `ok aiteamwork 7.135s`。
+- [x] 提交链：`699027e`（feat(m5): green version packaging - pack.bat zip + README/CHANGELOG, bump version to 0.7.0，6 files, 285+/3-）→ 待推送。
+- [x] M0–M5 全部完成：M0 地基（0.1.0）→ M1 接力（0.2.0）→ M2 流式（0.3.0）→ M3 圆桌（0.4.0）→ M4 重试/缺席 + DPAPI + 同 baseUrl（0.5.0/0.6.0）→ M5 绿色版打包（0.7.0）。
