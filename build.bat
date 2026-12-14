@@ -54,7 +54,9 @@ if errorlevel 1 (
 REM Green build: the user double-clicks the exe next to this script, keep it in sync.
 copy /y "dist\aiteamwork.exe" "aiteamwork.exe" >nul
 if errorlevel 1 (
-    echo [WARN] could not copy to aiteamwork.exe
+    echo [ERROR] could not copy to aiteamwork.exe
+    pause
+    exit /b 1
 ) else (
     echo Copied to aiteamwork.exe
 )
@@ -71,9 +73,10 @@ if errorlevel 1 (
 )
 
 REM VCS provenance check: binary must come from a clean HEAD, not a dirty worktree.
-REM "Dirty" means tracked modifications (git diff --quiet); untracked files such as the
+REM "Dirty" covers tracked modifications in the working tree AND staged-but-uncommitted
+REM changes (git status --porcelain --untracked-files=no); untracked files such as the
 REM buddy's own .dumate working dir do not change the binary and must not block a rebuild.
-powershell -NoProfile -Command "$rev = (git rev-parse HEAD).Trim(); $nl = [char]96 + 'n'; $m = (go version -m aiteamwork.exe) -join $nl; git diff --quiet 2>$null; if ($LASTEXITCODE -ne 0) { Write-Host '[ERROR] tracked worktree changes: binary built from a dirty HEAD'; exit 1 }; if ($m -match 'vcs.revision=' -and $rev -ne '') { if ($m -notmatch [regex]::Escape($rev)) { Write-Host ('[ERROR] binary revision != HEAD: ' + $rev); exit 1 } }; Write-Host ('[OK] vcs provenance check passed, revision=' + $rev)"
+powershell -NoProfile -Command "$rev = (git rev-parse HEAD).Trim(); $nl = [char]96 + 'n'; $m = (go version -m aiteamwork.exe) -join $nl; $st = (git status --porcelain --untracked-files=no 2>$null) -join ''; if ($st -ne '') { Write-Host '[ERROR] tracked worktree changes (staged or unstaged): binary built from a dirty HEAD'; exit 1 }; if ($m -match 'vcs.revision=' -and $rev -ne '') { if ($m -notmatch [regex]::Escape($rev)) { Write-Host ('[ERROR] binary revision != HEAD: ' + $rev); exit 1 } }; Write-Host ('[OK] vcs provenance check passed, revision=' + $rev)"
 if errorlevel 1 (
     echo [ERROR] vcs provenance check failed: binary does not match HEAD
     pause

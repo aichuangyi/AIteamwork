@@ -20,8 +20,6 @@ type ModelConfig struct {
 	Persona       string
 	Temp          float64
 	ContextWindow int
-	PriceIn       float64
-	PriceOut      float64
 	Caps          Capabilities
 }
 
