@@ -1,0 +1,81 @@
+# Changelog
+
+## [0.7.0] - M5 绿色版打包
+
+### Added
+- README.md 用户文档
+- CHANGELOG.md 版本历史
+- pack.bat 绿色版打包脚本（zip + SHA256）
+- 版本号升至 0.7.0
+
+## [0.6.0] - M4 剩余主体（DPAPI + 同 baseUrl 检测）
+
+### Added
+- DPAPI 加密落盘 keys.dat（crypt32.dll CryptProtectData，绑定当前 Windows 用户）
+- 明文 keys.dat 自动迁移为 DPAPI 密文
+- `loadKeys` 启动接线（修复 M1 起从未被调用的潜在 bug）
+- `GET /api/config` 上报 `keysError`（换用户/换机器/JSON 损坏提示重填）
+- 同 baseUrl 检测（`detectDuplicateBaseURLs`，本地网关豁免，保存时 toast 告警）
+- `isLocalBaseURL` 改为解析 host 精确比对（修 `localhost.evil.com` 误判）
+
+### Fixed
+- `keysLoadErr` 保存成功后不复位 → POST `/api/keys` 成功后 `keysLoadErr = nil`
+- 密文可解但 JSON 损坏时静默 → `json.Unmarshal` 失败设 `keysLoadErr`
+- `isLocalBaseURL` 前缀匹配误判 → 解析 host 精确比对
+
+### Changed
+- Go 侧费用字段全清（`PriceIn/PriceOut/HideCost`）
+- 去掉 Claude/Gemini 专用适配（模型由用户自行配置任意 OpenAI 兼容端点）
+- 去掉费用估算功能（UI 仅保留 token 统计）
+
+## [0.5.0] - M4 切片 2（重试与缺席）
+
+### Added
+- 重试机制：最多 3 次尝试、共享超时预算、只重试零 delta 失败
+- 缺席处理：缺席计分母、视同 DISAGREE、进少数派；连续 2 轮缺席交用户决定
+- 缺席披露：`renderAbsent` 独立成段「缺席说明」，未收敛时导出附缺席说明
+- UI：retry/absent/absent_decision 三事件，列标灰「本轮缺席」+原因
+
+### Fixed
+- P1 测试不稳定（闸位释放时机）→ `Session.done chan`，测试等 chan
+- `build.bat` 版本自检 + vcs 溯源断言上线
+
+## [0.4.0] - M3 圆桌模式
+
+### Added
+- 圆桌模式：Round 0 盲答 → 辩论轮内并行 → 表态校验 → 台账 → 收敛判定 → 结论轮
+- 表态围栏唯一标识 `aiteamwork-verdict`
+- Round 0 禁 verdict（盲答轮互不可见，杜绝第 0 轮假收敛）
+- 关闭权 + parked 反滥用（open 只能由 raisedBy 关闭，连续 2 轮不提才 parked）
+- 严格多数改 ⌊N/2⌋+1（N=2→2、3→2、4→3、5→3、6→4）
+- 收敛分母 N=len(present)，解析/校验失败计分母不计 AGREE
+
+## [0.3.0] - M2 流式打磨
+
+### Added
+- SSE 流式：≤300ms 进流式、首个 delta 立即渲染
+- 停止按钮：context cancel，停止后无新请求
+- 会话保存：board.md + meta.json + question.md
+- 导出：paste（问题+最终立场+结论）/ full（board.md 全文）
+- 会话回看：GET /api/session/{id}/board
+
+### Fixed
+- P0 `ui/app.js` 多一个 `}`（整页 JS 不执行）
+- P1 setActive 引用已删变量
+
+## [0.2.0] - M1 接力模式
+
+### Added
+- 接力模式：模型 A → B → C 串行发言，C 汇总
+- 配置面板：名称、Provider、BaseURL、模型名、API Key
+- 连通性测试：POST /api/models/test
+- keys.dat 明文存储（M4 起改 DPAPI）
+- 黑板机制：board.md append-only，引擎唯一写者
+
+## [0.1.0] - M0 地基验证
+
+### Added
+- Go + go-webview2 + 内嵌 HTML/JS 骨架
+- 本地 HTTP 服务 + SSE
+- 单 exe（`-H windowsgui`）
+- 安全闸：allowLocalOnly（Host/Origin 校验）

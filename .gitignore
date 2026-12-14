@@ -6,4 +6,6 @@ config.json
 keys.dat
 sessions/
 *.log
+# M5 绿色版 zip 产物（pack.bat 输出，不入库）
+AIteamwork-v*.zip
 *.exe
