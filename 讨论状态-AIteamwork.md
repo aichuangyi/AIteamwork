@@ -154,7 +154,7 @@
 - [x] `build.bat` 端到端跑通：`dist\aiteamwork.exe carries version 0.5.0`、`aiteamwork.exe carries version 0.5.0`、`[OK] version self-check passed: 0.5.0`，exit=0。
 - [x] 提交推送：`git add engine.go roundtable_test.go retry_absent_test.go engine_test.go build.bat` → commit `4549814` "fix(test): close flaky slot race via Session.done; build.bat version self-check" → push 成功（`44abbed..4549814 main -> main`，5 files changed, 46 insertions(+), 9 deletions(-)）。
 - [x] 搭子三条观察的处置：① exe 副本 → 保留副本 + `build.bat` 版本自检兜底（已实施）；② UI 点击路径为 CDP 自测，像素级/手感待用户双击确认（重点：会话回看只读、圆桌模式卡切换后第 2 轮修订项隐藏、亮/暗持久化）——**已交用户确认**；③ `maxRounds` 统一 5 确认正确。
-- [ ] 待办：等搭子复验修复 → 签字 v0.5.0；签字后开展 M4 剩余主体（DPAPI 新写、同 baseUrl 检测；Claude/Gemini 适配与费用估算已按用户要求移除），M4 全部收尾后版本升 0.6.0。
+- [x] 待办（已闭环）：搭子已签字 v0.5.0；M4 剩余主体（DPAPI 新写、同 baseUrl 检测；Claude/Gemini 适配与费用估算已按用户要求移除）已完成并升 0.6.0，见下方证据段，等搭子复验。
 ### 用户指令落实与搭子三个产物问题修复证据 — pi（去 Claude/Gemini 适配 + 去费用估算 + 产物溯源）
 - [x] 用户指令（覆盖搭子 M4 建议）：① 去掉 Claude/Gemini 专用适配——模型由用户自行配置任意 OpenAI 兼容端点，首次使用须配好至少 3 个 API Key；② 去掉费用估算功能——UI 不再显示任何 ¥ 费用，仅保留 token 统计。
 - [x] `ui/index.html`：删两处模式卡 `.mc-cost` 费用行、删 `#cfgHideCost` 复选框行；`#ver`/`#aboutVer` 静态版本文本清空（JS 从 `window.AITEAMWORK_VERSION` 注入渲染，版本单源）；`#costBar` 改纯 token 统计（删 `costText` ¥ 金额）。
@@ -168,3 +168,14 @@
 - [x] 验证：`node --check` OK、`gofmt -l` 干净、`go vet` 0、`go build` 0；全量测试 `go test -count=1 -v` 连跑 3 次 PASS=57/FAIL=0。
 - [x] `build.bat` 端到端：`dist\aiteamwork.exe` 与 `aiteamwork.exe` 均 carries version 0.5.0、`[OK] version self-check passed: 0.5.0`、`[OK] vcs provenance check passed, revision=92547e2`（与 HEAD 一致），exit=0。
 - [x] 提交链：`76f60a8`（refactor(ui): drop cost estimation; fix finishAs meta-before-publish; single-source version，6 files, 35+/69-）→ `b2288cc`（fix(build): vcs provenance check counts tracked changes only）→ `92547e2`（fix(build): join go version -m output into a single string），均已推送 origin/main。
+### M4 剩余主体（DPAPI 加密 + 同 baseUrl 检测）证据 — pi（v0.6.0）
+- [x] DPAPI 层（新写，FTR 源码无任何实现）：`dpapi_windows.go` 用 stdlib `syscall` 直调 crypt32.dll `CryptProtectData`/`CryptUnprotectData`（DATA_BLOB 结构、`CRYPTPROTECT_UI_FORBIDDEN`、当前用户作用域、LocalFree 释放）；`dpapi_other.go` 非 Windows 明文直通降级。编译修复：`syscall.Call` 返回 uintptr，判 `ok == 0`，指针转换走 `uintptr(unsafe.Pointer(...))`。
+- [x] `keys.go` 重写：keys.dat DPAPI 整体加密落盘（JSON → Protect → 原子替换 0600）；`loadKeys` 解密失败按首字节 `'{'` 兼容 M1–M3 明文 keys.dat（解析后立即重新加密迁移）；换用户/换机器解密失败不中断启动，记 `keysLoadErr`；新增 `setKeysPathForTest(p)` 测试注入钩子（生产不调用）。
+- [x] `server.go` 接线：`newMux` 启动即调 `loadKeys()`（修复 M1 起 loadKeys 从未被调用的潜在 bug）；GET `/api/config` 响应增 `KeysError`（nil 时空串）；修复原有多余 RUnlock + hasKeys 循环无锁问题（RLock/RUnlock 成对包裹循环）；POST `/api/config` 保存成功后调 `detectDuplicateBaseURLs(cfg.Models)`，响应 `{"ok":true, "dupBaseURLs":[...]}`（仅非空时带键）。
+- [x] `config.go`：`isLocalBaseURL`（127.0.0.1/localhost 豁免）+ `detectDuplicateBaseURLs`（去尾斜杠归一，count≥2 告警，排序返回）。
+- [x] UI：`ui/app.js` I18N 增 zh/en 三键 `keysErr`/`keysErrShort`/`dupBaseURL`（模板只留 `{url}` 占位）；`loadConfig` 检测 `cfg.keysError` → `modelSavedHint` 显示短提示 + toast 长提示；`persistConfig` 捕获 POST 响应，`resp.dupBaseURLs` 非空时逐条 toast 告警。`node --check` 通过。
+- [x] 测试（`keys_test.go`，62 顶层 PASS/0 FAIL）：`TestDPAPIProtectUnprotectRoundtrip`（Windows 下断言密文首字节非 `'{'`）、`TestKeysSaveLoadRoundtrip`（saveKeys→清内存→loadKeys 往返）、`TestKeysLegacyPlaintextMigration`（明文 keys.dat 首加载迁移并重新加密）、`TestDetectDuplicateBaseURLs`（尾斜杠归一、本地豁免、排序）、`TestDetectDuplicateBaseURLsNone`。
+- [x] 搭子三条非阻塞建议全部落实：① build.bat vcs 断言改 `git status --porcelain --untracked-files=no`（覆盖 staged）；② `.dumate/` 写入 `.git/info/exclude`（本地 only）；③ Go 侧费用字段全清（`Settings.HideCost`、`ModelConf.PriceIn/PriceOut`、`types.go ModelConfig.PriceIn/PriceOut`、keys.go 传递行；开发文档示例/幽灵字段/hideCost/priceIn/priceOut 全删）。
+- [x] 版本 0.6.0：`version.go` 单源 + `开发文档.md` M4 行标记 DPAPI 加密落盘 + 明文迁移 + 启动加载接线完成、同 baseUrl 检测（detectDuplicateBaseURLs + POST 上报 + UI toast、本地豁免）完成，验收增「重复 baseUrl 保存时告警」。
+- [x] `build.bat` 端到端（0.6.0 出包）：两份二进制均 carries version 0.6.0、`[OK] version self-check passed: 0.6.0`、`[OK] vcs provenance check passed, revision=0272faafbbe83cc67e8cd6d471dad729815dba4a`（与 HEAD 一致）；dirty HEAD 时按设计拒绝（溯源断言有效）。最终 `go test -count=1 .` → `ok aiteamwork 7.183s`（62 PASS/0 FAIL）。
+- [x] 提交链：`c46a08c`（feat(security): DPAPI-encrypt keys.dat and detect duplicate baseUrls，6 files, 321+/24-）→ `d7f4d96`（feat(ui): keysError banner and duplicate baseUrl warning toast）→ `925237e`（chore(build): vcs check covers staged changes, copy failure exits 1; drop leftover price fields）→ `0272faa`（chore: bump version to 0.6.0），均已推送 origin/main（`a0e9219..0272faa main -> main`）。
