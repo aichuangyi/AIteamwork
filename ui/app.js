@@ -177,7 +177,7 @@ function applyLang(lang) {
     const t = dict[el.dataset.i18nTitle] || I18N.zh[el.dataset.i18nTitle];
     if (t) { el.title = t; el.setAttribute("aria-label", t); }
   });
-  // 顶栏快捷切语言按钮的选中态与当前语言保持一致
+  // 快捷切语言按钮（侧栏底部 + 设置面板）的选中态与当前语言保持一致
   document.querySelectorAll("[data-lang-set]").forEach((b) => {
     const on = b.dataset.langSet === UI_LANG;
     b.classList.toggle("active", on);
@@ -189,7 +189,7 @@ const ZOOM_LEVELS = { sm: 0.9, md: 1, lg: 1.15 };
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme === "light" ? "light" : "dark";
-  // 顶栏快捷切主题按钮的选中态与当前主题保持一致
+  // 快捷切主题按钮（侧栏底部 + 设置面板）的选中态与当前主题保持一致
   document.querySelectorAll("[data-theme-set]").forEach((b) => {
     const on = b.dataset.themeSet === document.documentElement.dataset.theme;
     b.classList.toggle("active", on);
@@ -1200,7 +1200,7 @@ function bindUI() {
   $("btnAddModel").addEventListener("click", addModel);
   $("btnOpenAppDir").addEventListener("click", () => openDir("app"));
   $("btnOpenSessionsDir").addEventListener("click", () => openDir("sessions"));
-  // 顶栏快捷入口：版本号 #ver 由服务端注入；亮暗 / 中英按钮点击即时生效并立即落盘
+  // 侧栏底部快捷入口：版本号 #ver 由服务端注入；亮暗 / 中英按钮（设置面板同款）点击即时生效并立即落盘
   document.querySelectorAll("[data-theme-set]").forEach((b) => {
     b.addEventListener("click", () => quickTheme(b.dataset.themeSet));
   });

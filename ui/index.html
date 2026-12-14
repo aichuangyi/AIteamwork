@@ -56,6 +56,15 @@
       <button class="side-item" id="btnModels" title="模型：名称 / 请求地址 / API Key / 拉取清单"><span class="ico">◇</span><span data-i18n="models">模型</span></button>
       <button class="side-item" id="btnSettings" title="设置：外观 / 语言 / 讨论参数"><span class="ico">⚙</span><span data-i18n="settings">设置</span></button>
       <button class="side-item" id="btnQuit" title="退出 AIteamwork（关闭本地服务）"><span class="ico">⏻</span><span data-i18n="quit">退出</span></button>
+      <div class="ver-row">
+        <span class="ver" id="ver"></span>
+        <span class="theme-quick">
+          <button type="button" class="tq" data-theme-set="light" data-i18n-title="themeLight" title="亮色">☀</button>
+          <button type="button" class="tq" data-theme-set="dark" data-i18n-title="themeDark" title="暗色">☾</button>
+          <button type="button" class="tq" data-lang-set="zh" data-i18n-title="langZh" title="中文">中</button>
+          <button type="button" class="tq" data-lang-set="en" data-i18n-title="langEn" title="English">EN</button>
+        </span>
+      </div>
     </div>
   </aside>
 
@@ -66,13 +75,6 @@
       <div class="session-title" id="sessionTitle" hidden></div>
       <div class="spacer"></div>
       <span class="top-hint" id="topHint" data-i18n="topHint">先在「模型」面板填好至少 3 个模型的 API Key</span>
-      <span class="head-quick">
-        <span class="ver" id="ver"></span>
-        <button type="button" class="tq" data-theme-set="light" data-i18n-title="themeLight" title="亮色">☀</button>
-        <button type="button" class="tq" data-theme-set="dark" data-i18n-title="themeDark" title="暗色">☾</button>
-        <button type="button" class="tq" data-lang-set="zh" data-i18n-title="langZh" title="中文">中</button>
-        <button type="button" class="tq" data-lang-set="en" data-i18n-title="langEn" title="English">EN</button>
-      </span>
     </header>
 
     <main id="stage">
@@ -195,6 +197,14 @@
                 <input type="checkbox" id="cfgSidebarCollapsed"> <span data-i18n="labFoldSidebar">启动即折叠侧栏</span>
               </label>
             </div>
+            <div class="settings-quick">
+              <span class="theme-quick">
+                <button type="button" class="tq" data-theme-set="light" data-i18n-title="themeLight" title="亮色">☀</button>
+                <button type="button" class="tq" data-theme-set="dark" data-i18n-title="themeDark" title="暗色">☾</button>
+                <button type="button" class="tq" data-lang-set="zh" data-i18n-title="langZh" title="中文">中</button>
+                <button type="button" class="tq" data-lang-set="en" data-i18n-title="langEn" title="English">EN</button>
+              </span>
+            </div>
           </div>
 
           <div class="drawer-sec">
@@ -250,7 +260,6 @@
       <div class="stop-row" id="stopRow" hidden>
         <button class="danger" id="btnStop" data-i18n="stop">停止</button>
       </div>
-    </footer>
     </footer>
   </div>
 </div>

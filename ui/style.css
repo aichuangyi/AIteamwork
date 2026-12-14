@@ -120,9 +120,10 @@ body {
 }
 .top-hint { font-size: 11px; color: var(--muted); }
 
-/* ---------- 顶栏快捷入口：版本 / 亮暗 / 中英 ---------- */
-.head-quick { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
-.head-quick .ver { margin-left: 6px; }
+/* ---------- 快捷入口：版本 / 亮暗 / 中英（侧栏底部 + 设置面板，与 FTR side-foot 同款） ---------- */
+.ver-row { display: flex; align-items: center; gap: 6px; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border); }
+.theme-quick { margin-left: auto; display: flex; gap: 2px; }
+.settings-quick { display: flex; align-items: center; margin-top: 10px; }
 .tq {
   width: 22px; height: 22px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
