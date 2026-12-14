@@ -154,4 +154,17 @@
 - [x] `build.bat` 端到端跑通：`dist\aiteamwork.exe carries version 0.5.0`、`aiteamwork.exe carries version 0.5.0`、`[OK] version self-check passed: 0.5.0`，exit=0。
 - [x] 提交推送：`git add engine.go roundtable_test.go retry_absent_test.go engine_test.go build.bat` → commit `4549814` "fix(test): close flaky slot race via Session.done; build.bat version self-check" → push 成功（`44abbed..4549814 main -> main`，5 files changed, 46 insertions(+), 9 deletions(-)）。
 - [x] 搭子三条观察的处置：① exe 副本 → 保留副本 + `build.bat` 版本自检兜底（已实施）；② UI 点击路径为 CDP 自测，像素级/手感待用户双击确认（重点：会话回看只读、圆桌模式卡切换后第 2 轮修订项隐藏、亮/暗持久化）——**已交用户确认**；③ `maxRounds` 统一 5 确认正确。
-- [ ] 待办：等搭子复验修复 → 签字 v0.5.0；签字后开展 M4 剩余主体（**Claude/Gemini 适配优先**，再 DPAPI 新写、费用估算与单场上限降级、同 baseUrl 检测），M4 全部收尾后版本升 0.6.0。
+- [ ] 待办：等搭子复验修复 → 签字 v0.5.0；签字后开展 M4 剩余主体（DPAPI 新写、同 baseUrl 检测；Claude/Gemini 适配与费用估算已按用户要求移除），M4 全部收尾后版本升 0.6.0。
+### 用户指令落实与搭子三个产物问题修复证据 — pi（去 Claude/Gemini 适配 + 去费用估算 + 产物溯源）
+- [x] 用户指令（覆盖搭子 M4 建议）：① 去掉 Claude/Gemini 专用适配——模型由用户自行配置任意 OpenAI 兼容端点，首次使用须配好至少 3 个 API Key；② 去掉费用估算功能——UI 不再显示任何 ¥ 费用，仅保留 token 统计。
+- [x] `ui/index.html`：删两处模式卡 `.mc-cost` 费用行、删 `#cfgHideCost` 复选框行；`#ver`/`#aboutVer` 静态版本文本清空（JS 从 `window.AITEAMWORK_VERSION` 注入渲染，版本单源）；`#costBar` 改纯 token 统计（删 `costText` ¥ 金额）。
+- [x] `ui/app.js`：删 I18N `quickCost`/`discCost`/`labHideCost`（中英）；`updateCost()` 简化为 token-only；删模型面板单价输入块（priceIn/priceOut）与 `cfgHideCost` 渲染/同步/监听；删 `prices:{}` state 字段与默认模板单价。
+- [x] `ui/style.css`：删 `.mc-cost` 块与 `.cost.warn #costText`。
+- [x] `开发文档.md`：§5 价格前提块与决策段按单价分流句删除；§9 首页/模型/设置条目去费用字样并加「模型由用户自行配置」口径；§10 风险表「贵模型费用超预期」行删除；M4 行重写（推理模型能力位、重试与缺席、DPAPI 新写、同 baseUrl 检测；不做 Claude/Gemini 专用适配；费用估算已移除）。Go 侧 `ModelConfig.PriceIn/PriceOut` 与 ledger 记账保留（最小侵入，不破坏已签字范围）。
+- [x] 搭子问题 ①（finishAs 顺序）：`engine.go` `mergeMeta` 挪到 `hub.publish` 之前——done 事件到达时 UI 立即 `loadSessions()`，meta 未落盘会读旧值。
+- [x] 搭子问题 ②（版本自检双源假通过）：`build.bat` 自检 needle 换 `window.AITEAMWORK_VERSION="<ver>"`（server.go:599 从 `Version` 注入，唯一来源），needle 用 `[char]34` 拼接避免 batch 行内双引号。
+- [x] 搭子问题 ③（exe 产物溯源）：`build.bat` 增 vcs 溯源断言：`go version -m` 读 `vcs.revision` 须匹配 HEAD；"dirty" 精确化为 tracked-only（`git diff --quiet`）——未跟踪文件（搭子 `.dumate/` 工作目录）不改变二进制内容，不阻塞重出包（b2288cc）。
+- [x] PS 5.1 数组 bug 修复（92547e2）：`go version -m` 输出是字符串数组，`-notmatch` 对数组逐元素返回「不匹配的行」（几乎恒真）→ 误报 revision 不匹配；修复为 `-join $nl` 拼单串再匹配，并删掉遗留的旧版重复命令行。
+- [x] 验证：`node --check` OK、`gofmt -l` 干净、`go vet` 0、`go build` 0；全量测试 `go test -count=1 -v` 连跑 3 次 PASS=57/FAIL=0。
+- [x] `build.bat` 端到端：`dist\aiteamwork.exe` 与 `aiteamwork.exe` 均 carries version 0.5.0、`[OK] version self-check passed: 0.5.0`、`[OK] vcs provenance check passed, revision=92547e2`（与 HEAD 一致），exit=0。
+- [x] 提交链：`76f60a8`（refactor(ui): drop cost estimation; fix finishAs meta-before-publish; single-source version，6 files, 35+/69-）→ `b2288cc`（fix(build): vcs provenance check counts tracked changes only）→ `92547e2`（fix(build): join go version -m output into a single string），均已推送 origin/main。
