@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -24,7 +25,12 @@ var uiFS embed.FS
 var quitRequested = make(chan struct{}, 1)
 
 // newMux 路由（§7.2）：静态 UI + M1 API（配置/keys/测试/接力/SSE/停止/会话列表）。
+// 启动即加载 keys.dat（DPAPI 密文）：修复 M1 起 loadKeys 从未被调用的缺口
+// （重启后 hasKey 状态与运行期 key 解析此前都拿不到已存 key）。
 func newMux(port int) *http.ServeMux {
+	if err := loadKeys(); err != nil {
+		log.Printf("[keys] %v", err) // 不中断启动：UI 据 keysError 提示重填
+	}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +65,13 @@ func newMux(port int) *http.ServeMux {
 				writeJSON(w, map[string]any{"error": err.Error()})
 				return
 			}
-			writeJSON(w, map[string]any{"ok": true})
+			// 同 baseUrl 检测（§7.4 决策 8）：本地网关复用豁免，其余重复 baseUrl 告警给 UI
+			dups := detectDuplicateBaseURLs(cfg.Models)
+			resp := map[string]any{"ok": true}
+			if len(dups) > 0 {
+				resp["dupBaseURLs"] = dups
+			}
+			writeJSON(w, resp)
 			return
 		}
 		cfg, err := loadConfig()
@@ -68,13 +80,19 @@ func newMux(port int) *http.ServeMux {
 			return
 		}
 		keysMu.RLock()
+		keysErrStr := ""
+		if keysLoadErr != nil {
+			keysErrStr = keysLoadErr.Error()
+		}
 		out := struct {
-			Version  int         `json:"version"`
-			Settings Settings    `json:"settings"`
-			Models   []ModelConf `json:"models"`
-			HasKeys  []bool      `json:"hasKeys"`
-			DataDir  string      `json:"dataDir"` // 绿色版根目录（exe 同级），「设置」面板展示用
-		}{cfg.Version, cfg.Settings, cfg.Models, []bool{}, filepath.Dir(configPath())}
+			Version   int         `json:"version"`
+			Settings  Settings    `json:"settings"`
+			Models    []ModelConf `json:"models"`
+			HasKeys   []bool      `json:"hasKeys"`
+			DataDir   string      `json:"dataDir"`             // 绿色版根目录（exe 同级），「设置」面板展示用
+			KeysError string      `json:"keysError,omitempty"` // DPAPI 解密失败（换用户/换机器）→ UI 提示重填
+		}{cfg.Version, cfg.Settings, cfg.Models, []bool{}, filepath.Dir(configPath()), keysErrStr}
+		keysMu.RLock()
 		for _, m := range cfg.Models {
 			_, ok := keysData[m.KeyRef]
 			out.HasKeys = append(out.HasKeys, ok)

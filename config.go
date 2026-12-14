@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 // AppConfig 对应 config.json（§8 示例结构）。
@@ -32,22 +34,19 @@ type Settings struct {
 	UILang           string `json:"uiLang"`           // zh | en，界面语言；独立于 Language（后者是模型发言语言）
 	Zoom             string `json:"zoom"`             // sm | md | lg，界面缩放
 	SidebarCollapsed bool   `json:"sidebarCollapsed"` // 启动即折叠左侧栏
-	HideCost         bool   `json:"hideCost"`         // 隐藏输入区「本场消耗」费用条（默认显示）
 }
 
 // ModelConf 是 config.json 里的一项（不含明文 key）。
 type ModelConf struct {
 	ID                  string  `json:"id"`
 	Name                string  `json:"name"`
-	Provider            string  `json:"provider"` // openai | anthropic | gemini
+	Provider            string  `json:"provider"` // 标签：任意 OpenAI 兼容端点（用户自配），不做 anthropic/gemini 专用适配
 	BaseURL             string  `json:"baseUrl"`
 	Model               string  `json:"model"`
 	KeyRef              string  `json:"keyRef"`
 	Persona             string  `json:"persona"` // proposer | reviewer | synthesizer
 	Temp                float64 `json:"temp"`    // -1 = 不发送 temperature
 	ContextWindow       int     `json:"contextWindow"`
-	PriceIn             float64 `json:"priceIn"` // 元/百万 token，0 = 不计费
-	PriceOut            float64 `json:"priceOut"`
 	SupportsSystem      bool    `json:"supportsSystem"`
 	SupportsTemperature bool    `json:"supportsTemperature"`
 	HasReasoning        bool    `json:"hasReasoning"`
@@ -72,23 +71,19 @@ func defaultConfig() *AppConfig {
 			IncludeReasoning: false, Language: "zh",
 			TimeoutSec: 120, Retries: 2,
 			Theme: "dark", UILang: "zh", Zoom: "md",
-			SidebarCollapsed: false, HideCost: false,
 		},
 		Models: []ModelConf{
 			{ID: "model-1", Name: "提案者", Provider: "openai",
 				BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat",
 				KeyRef: "model-1", Persona: "proposer", Temp: 0.7,
-				ContextWindow: 64000, PriceIn: 2, PriceOut: 8,
 				SupportsSystem: true, SupportsTemperature: true, HasReasoning: false},
 			{ID: "model-2", Name: "审查者", Provider: "openai",
 				BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat",
 				KeyRef: "model-2", Persona: "reviewer", Temp: 0.9,
-				ContextWindow: 64000, PriceIn: 2, PriceOut: 8,
 				SupportsSystem: true, SupportsTemperature: true, HasReasoning: false},
 			{ID: "model-3", Name: "综合者", Provider: "openai",
 				BaseURL: "https://api.deepseek.com/v1", Model: "deepseek-chat",
 				KeyRef: "model-3", Persona: "synthesizer", Temp: 0.5,
-				ContextWindow: 64000, PriceIn: 2, PriceOut: 8,
 				SupportsSystem: true, SupportsTemperature: true, HasReasoning: false},
 		},
 	}
@@ -153,4 +148,34 @@ func loadModelNames() map[string]string {
 		names[m.ID] = m.Name
 	}
 	return names
+}
+
+// isLocalBaseURL：127.0.0.1 / localhost 豁免（本地网关复用是正当用法，§7.5）。
+func isLocalBaseURL(u string) bool {
+	host := strings.ToLower(u)
+	return strings.HasPrefix(host, "http://127.0.0.1") ||
+		strings.HasPrefix(host, "http://localhost") ||
+		strings.HasPrefix(host, "https://127.0.0.1") ||
+		strings.HasPrefix(host, "https://localhost")
+}
+
+// detectDuplicateBaseURLs：同 baseUrl 且同上游即报警（§7.4 决策 8：v0.4 改为
+// 同 baseUrl 且同上游，本地地址豁免）。返回收到告警的 baseUrl 列表（已去尾斜杠归一）。
+func detectDuplicateBaseURLs(models []ModelConf) []string {
+	counts := map[string]int{}
+	for _, m := range models {
+		u := strings.TrimRight(strings.TrimSpace(m.BaseURL), "/")
+		if u == "" || isLocalBaseURL(u) {
+			continue
+		}
+		counts[u]++
+	}
+	var dups []string
+	for u, n := range counts {
+		if n >= 2 {
+			dups = append(dups, u)
+		}
+	}
+	sort.Strings(dups)
+	return dups
 }

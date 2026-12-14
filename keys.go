@@ -2,19 +2,25 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 )
 
 // keys.dat：keyRef → 明文 key 的映射文件。
-// M1 阶段为明文 JSON（本地单用户工具，先跑通链路）；
-// M4 用 DPAPI 整体加密落盘，接口保持 LoadKeys/SaveKeys 不变。
+// M4 起 DPAPI 整体加密落盘（绑定当前 Windows 用户，§8）；接口保持
+// loadKeys/saveKeys 不变。兼容迁移：M1–M3 的明文 keys.dat 首字节为 '{'，
+// 解密失败时按明文解析一次并立即重新加密。
+// 安全口径：不写日志、不进导出文件、错误信息对 key 掩码（只留后 4 位）。
 
 var (
 	keysMu   sync.RWMutex
 	keysData = map[string]string{}
 	keysPath string
+	// keysLoadErr：启动加载失败（换用户/换机器解密失败）时保留，
+	// GET /api/config 上报 keysError，UI 提示「需重新填写 API Key」。
+	keysLoadErr error
 )
 
 func keysFilePath() string {
@@ -30,7 +36,12 @@ func keysFilePath() string {
 	return keysPath
 }
 
-// loadKeys 读 keys.dat；缺失返回空表（用户尚未填 key）。
+// setKeysPathForTest：测试注入 keys.dat 路径（生产不调用）。
+func setKeysPathForTest(p string) { keysPath = p }
+
+// loadKeys 读 keys.dat（DPAPI 密文）；缺失返回空表（用户尚未填 key）。
+// 解密失败（非本用户/本机产物）不中断启动：清空 key 表并记录 keysLoadErr，
+// UI 提示重填（§8 代价说明）。
 func loadKeys() error {
 	data, err := os.ReadFile(keysFilePath())
 	if err != nil {
@@ -39,22 +50,41 @@ func loadKeys() error {
 		}
 		return err
 	}
+	plain, dpapiErr := Unprotect(data)
+	if dpapiErr != nil {
+		// 兼容 M1–M3 明文 keys.dat：首字节 '{' 视为老格式，解析后重新加密。
+		if len(data) > 0 && data[0] == '{' {
+			var m map[string]string
+			if json.Unmarshal(data, &m) == nil {
+				keysMu.Lock()
+				keysData = m
+				keysMu.Unlock()
+				_ = saveKeys() // 迁移：立即重新加密落盘
+				return nil
+			}
+		}
+		keysLoadErr = errors.New("keys.dat 与当前 Windows 用户不匹配（换用户/换机器后需重新填写 API Key）")
+		return keysLoadErr
+	}
 	keysMu.Lock()
 	defer keysMu.Unlock()
-	return json.Unmarshal(data, &keysData)
+	return json.Unmarshal(plain, &keysData)
 }
 
-// saveKeys 写 keys.dat（原子替换，避免写坏）。
+// saveKeys 写 keys.dat（JSON → DPAPI 加密 → 原子替换，0600）。
 func saveKeys() error {
 	keysMu.RLock()
-	defer keysMu.RUnlock()
 	data, err := json.MarshalIndent(keysData, "", "  ")
+	keysMu.RUnlock()
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
+	ct, err := Protect(data)
+	if err != nil {
+		return err
+	}
 	tmp := keysFilePath() + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := os.WriteFile(tmp, ct, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, keysFilePath())
@@ -70,7 +100,6 @@ func fillAPIKeys(models []ModelConf) []ModelConfig {
 			BaseURL: m.BaseURL, Model: m.Model,
 			Persona: m.Persona, Temp: m.Temp,
 			ContextWindow: m.ContextWindow,
-			PriceIn:       m.PriceIn, PriceOut: m.PriceOut,
 			Caps: Capabilities{
 				SupportsSystem:      m.SupportsSystem,
 				SupportsTemperature: m.SupportsTemperature,
