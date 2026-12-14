@@ -34,7 +34,16 @@ type Settings struct {
 	UILang           string `json:"uiLang"`           // zh | en，界面语言；独立于 Language（后者是模型发言语言）
 	Zoom             string `json:"zoom"`             // sm | md | lg，界面缩放
 	SidebarCollapsed bool   `json:"sidebarCollapsed"` // 启动即折叠左侧栏
+	AutoCheckUpdate  *bool  `json:"autoCheckUpdate"`  // nil = 老配置，视为开启；false = 用户主动关闭
 }
+
+// autoCheckEnabled 自动检查更新：老配置里没有该字段（nil）时视为开启。
+func (s Settings) autoCheckEnabled() bool {
+	return s.AutoCheckUpdate == nil || *s.AutoCheckUpdate
+}
+
+// boolPtr 用于区分「没设置」和「显式关掉」。
+func boolPtr(b bool) *bool { return &b }
 
 // ModelConf 是 config.json 里的一项（不含明文 key）。
 type ModelConf struct {
@@ -71,6 +80,7 @@ func defaultConfig() *AppConfig {
 			IncludeReasoning: false, Language: "zh",
 			TimeoutSec: 120, Retries: 2,
 			Theme: "dark", UILang: "zh", Zoom: "md",
+			AutoCheckUpdate: boolPtr(true),
 		},
 		Models: []ModelConf{
 			{ID: "model-1", Name: "提案者", Provider: "openai",

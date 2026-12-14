@@ -526,6 +526,94 @@ func newMux(port int) *http.ServeMux {
 		writeJSON(w, map[string]any{"ok": true})
 	})
 
+	// GET /api/update/check：查最新版本；网络异常也返回 ok:false，不抛 500（避免 UI 噪音）
+	mux.HandleFunc("/api/update/check", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		info, err := checkUpdate(ctx)
+		if err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "info": info})
+	})
+
+	// POST /api/update/download：只下载并落 pending.json（对应「稍后」：下次启动自动装）
+	mux.HandleFunc("/api/update/download", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		info, err := checkUpdate(ctx)
+		if err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if !info.HasNew || info.AssetURL == "" {
+			writeJSON(w, map[string]any{"ok": false, "error": "没有可下载的新版本"})
+			return
+		}
+		p, err := downloadPendingUpdate(ctx, info)
+		if err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "pending": true, "version": p.Version})
+	})
+
+	// POST /api/update/apply：「立即升级」——确保包已就绪 → 起 detached 助手 → 本进程 400ms 后退出
+	mux.HandleFunc("/api/update/apply", func(w http.ResponseWriter, r *http.Request) {
+		if !allowLocalOnly(w, r, port) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		target, err := exePath()
+		if err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if _, ok := havePending(); !ok {
+			info, err := checkUpdate(ctx)
+			if err != nil {
+				writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			if !info.HasNew || info.AssetURL == "" {
+				writeJSON(w, map[string]any{"ok": false, "error": "没有可安装的新版本"})
+				return
+			}
+			if _, err := downloadPendingUpdate(ctx, info); err != nil {
+				writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+		}
+		if err := spawnApplyHelper(target); err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": "启动升级助手失败: " + err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "restarting": true})
+		go func() {
+			time.Sleep(400 * time.Millisecond)
+			select {
+			case quitRequested <- struct{}{}:
+			default:
+			}
+		}()
+	})
+
 	return mux
 }
 

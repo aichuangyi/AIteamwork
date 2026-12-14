@@ -1,5 +1,20 @@
 # Changelog
 
+
+## [0.8.0] - 自动更新
+
+### Added
+- 自动检查更新：启动后台静默查 GitHub Releases（15s 超时，草稿/预发布跳过），有新版弹提示框
+- 「确定」= 立即升级：下载 → 校验 → 分离助手进程等主进程退出 → 原地替换 exe → 重启
+- 「取消」= 稍后安装：只下载到 `<exe 目录>\update\`，下次启动最前自动安装到最新版
+- 完整性校验：包内 `aiteamwork.exe.sha256` 与解压实算 SHA256 比对，不一致拒绝且不留残件
+- 替换回滚：旧 exe 改名 `.old`，写新失败回滚；`.old` 下次启动清理
+- 设置 → 更新：自动检查开关（`autoCheckUpdate`，老配置视为开启）+ 手动「检查更新」
+- `GET /api/update/check`、`POST /api/update/download`、`POST /api/update/apply` 三端点（仅本机）
+- 检查接口可注入：`AITEAMWORK_UPDATE_API` 覆盖地址，测试走 httptest
+
+### Changed
+- 版本号升至 0.8.0
 ## [0.7.0] - M5 绿色版打包
 
 ### Added

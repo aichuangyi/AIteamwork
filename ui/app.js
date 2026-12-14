@@ -112,6 +112,12 @@ const I18N = {
     labRevision: "启用第 2 轮修订（前 N-1 位修订自己上一版，末位出结论）",
     btnOpenAppDir: "打开配置目录", btnOpenSessionsDir: "打开会话目录",
     dataHint: "绿色版：配置、Key、会话全部在 exe 同级目录，不写注册表、不写系统目录。",
+    secUpdate: "更新", labAutoUpdate: "启动时自动检查新版本", btnCheckUpdate: "检查新版本",
+    updTitle: "发现新版本", updLater: "稍后（下次启动自动更新）", updNow: "立即升级",
+    updChecking: "正在检查…", updLatest: "已是最新版本", updFail: "检查失败：",
+    updDownloading: "正在下载新版本…", updApplying: "正在重启并安装…",
+    updPending: "新版本 v{v} 已下载，下次启动自动更新",
+    updManual: "此版本未附带自动更新包，请到发布页手动下载",
     saveSettings: "保存设置",
     exportPaste: "复制可粘贴版", exportFull: "复制完整记录",
     askPlaceholder: "输入问题，Enter 发送，Shift+Enter 换行…",
@@ -146,6 +152,13 @@ const I18N = {
     labRevision: "Enable revision pass 2 (first N-1 revise, the last concludes)",
     btnOpenAppDir: "Open config folder", btnOpenSessionsDir: "Open sessions folder",
     dataHint: "Portable build: config, keys and sessions live next to the exe — no registry, no system folders.",
+    secUpdate: "Updates", labAutoUpdate: "Check for updates at startup",
+    btnCheckUpdate: "Check for updates",
+    updTitle: "New version available", updLater: "Later (install on next launch)", updNow: "Update now",
+    updChecking: "Checking…", updLatest: "You're on the latest version", updFail: "Check failed: ",
+    updDownloading: "Downloading…", updApplying: "Restarting to install…",
+    updPending: "v{v} downloaded — installs on next launch",
+    updManual: "This release has no auto-update package — download it from the release page",
     saveSettings: "Save settings",
     exportPaste: "Copy summary", exportFull: "Copy full log",
     askPlaceholder: "Ask anything. Enter to send, Shift+Enter for a new line…",
@@ -547,6 +560,7 @@ function renderSettings() {
   $("cfgUILang").value = s.uiLang === "en" ? "en" : "zh";
   $("cfgZoom").value = s.zoom || "md";
   $("cfgSidebarCollapsed").checked = !!s.sidebarCollapsed;
+  $("cfgAutoUpdate").checked = s.autoCheckUpdate !== false;
   $("cfgTimeout").value = s.timeoutSec || 120;
   $("cfgMaxRounds").value = s.maxRounds || 5;
   $("cfgLanguage").value = s.language || "zh";
@@ -570,6 +584,7 @@ function syncSettingsFromUI() {
   s.uiLang = $("cfgUILang").value === "en" ? "en" : "zh";
   s.zoom = $("cfgZoom").value || "md";
   s.sidebarCollapsed = $("cfgSidebarCollapsed").checked;
+  s.autoCheckUpdate = $("cfgAutoUpdate").checked;
   s.timeoutSec = parseInt($("cfgTimeout").value, 10) || 120;
   s.maxRounds = parseInt($("cfgMaxRounds").value, 10) || 5;
   s.language = $("cfgLanguage").value || "zh";
@@ -1244,6 +1259,9 @@ function bindUI() {
     }
   });
   $("btnSend").addEventListener("click", startDebate);
+  $("btnCheckUpdate").addEventListener("click", () => checkUpdate(false));
+  $("btnUpdLater").addEventListener("click", doUpdateLater);
+  $("btnUpdNow").addEventListener("click", doUpdateNow);
   $("btnStop").addEventListener("click", stopDebate);
   $("btnQuit").addEventListener("click", async () => {
     try {
@@ -1253,11 +1271,98 @@ function bindUI() {
   });
 }
 
+// ---- 自动更新（v0.8.0）：检查 → 弹框 →「立即升级」/「稍后（下次启动自动装）」----
+function isAutoCheckOn() {
+  const s = (state.config && state.config.settings) || {};
+  return s.autoCheckUpdate !== false;
+}
+
+function t(key) {
+  return I18N[UI_LANG][key] || I18N.zh[key] || "";
+}
+
+// checkUpdate 静默模式：没有新版/连不上都不打扰用户
+async function checkUpdate(silent) {
+  const hint = $("updHint");
+  if (!silent && hint) hint.textContent = t("updChecking");
+  let res;
+  try {
+    res = await api("/api/update/check");
+  } catch (err) {
+    if (!silent && hint) hint.textContent = t("updFail") + err.message;
+    return;
+  }
+  if (!res || !res.ok) {
+    if (!silent && hint) hint.textContent = t("updFail") + ((res && res.error) || "—");
+    return;
+  }
+  const info = res.info || {};
+  if (hint) {
+    if (info.pending && !info.hasNew) hint.textContent = t("updPending").replace("{v}", info.pendingVersion || "");
+    else if (!info.hasNew) hint.textContent = t("updLatest");
+  }
+  if (info.hasNew) showUpdateModal(info);
+}
+
+function showUpdateModal(info) {
+  $("updCurrent").textContent = "v" + (info.current || "");
+  $("updLatest").textContent = "v" + (info.latest || "");
+  $("updNotes").textContent = info.notes || "";
+  const canAuto = !!info.canAuto;
+  $("btnUpdNow").disabled = !canAuto;
+  $("btnUpdLater").disabled = !canAuto;
+  $("updStatus").textContent = canAuto ? "" : t("updManual");
+  $("updateModal").hidden = false;
+}
+
+function hideUpdateModal() {
+  $("updateModal").hidden = true;
+}
+
+// 「稍后」：只下载到本地，下次启动 main 里直接换成新版本
+async function doUpdateLater() {
+  $("btnUpdLater").disabled = true;
+  $("btnUpdNow").disabled = true;
+  $("updStatus").textContent = t("updDownloading");
+  try {
+    const res = await api("/api/update/download", { method: "POST", body: JSON.stringify({}) });
+    if (!res || !res.ok) throw new Error((res && res.error) || "下载失败");
+    hideUpdateModal();
+    if ($("updHint")) $("updHint").textContent = t("updPending").replace("{v}", res.version || "");
+    toast(L("已下载 v" + (res.version || "") + "，下次启动自动更新", "v" + (res.version || "") + " downloaded — updates on next launch"));
+  } catch (err) {
+    $("updStatus").textContent = err.message;
+    $("btnUpdLater").disabled = false;
+    $("btnUpdNow").disabled = false;
+  }
+}
+
+// 「立即升级」：后端下载好 → 起升级助手 → 本进程退出 → 新版本自动打开
+async function doUpdateNow() {
+  $("btnUpdLater").disabled = true;
+  $("btnUpdNow").disabled = true;
+  $("updStatus").textContent = t("updDownloading");
+  try {
+    const res = await api("/api/update/apply", { method: "POST", body: JSON.stringify({}) });
+    if (!res || !res.ok) throw new Error((res && res.error) || "升级失败");
+    $("updStatus").textContent = t("updApplying");
+  } catch (err) {
+    $("updStatus").textContent = err.message;
+    $("btnUpdLater").disabled = false;
+    $("btnUpdNow").disabled = false;
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   $("ver").textContent = "v" + (window.AITEAMWORK_VERSION || "0.1.0");
   showHome(true);  // 初始即首页大信息框（模式在发布任务时选定）
   bindUI();
-  loadConfig().catch((err) => toast("配置加载失败：" + err.message, true));
+  loadConfig()
+    .then(() => {
+      // 静默自动检查（设置里可关）；有新版才弹框，失败不打扰
+      if (isAutoCheckOn()) setTimeout(() => checkUpdate(true), 1200);
+    })
+    .catch((err) => toast("配置加载失败：" + err.message, true));
   loadSessions(); // 侧栏「最近会话」
 });
 

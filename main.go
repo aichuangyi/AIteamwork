@@ -16,6 +16,19 @@ import (
 // 回落路径：WebView2 不可用时用系统浏览器打开，/api/quit 或 Ctrl+C 可退出。
 
 func main() {
+	// 升级助手模式：等旧进程退出 → 替换 exe → 拉起新版本，然后自己退出。
+	if pid, target, ok := parseApplyUpdateArgs(os.Args[1:]); ok {
+		if err := runUpdaterHelper(pid, target); err != nil {
+			log.Printf("[update] 助手失败：%v", err)
+		}
+		return
+	}
+	// 上次点了「稍后」：本次启动先把新版本装上，再交给它继续跑。
+	cleanupStaleBinaries()
+	if applyPendingOnStart() {
+		return
+	}
+
 	port := freePort()
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	url := fmt.Sprintf("http://%s/", addr)
