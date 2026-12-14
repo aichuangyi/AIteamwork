@@ -441,12 +441,14 @@ func finishAs(s *Session, status string, hub *hub) {
 	s.mu.Lock()
 	s.Status = status
 	s.mu.Unlock()
+	// 写 meta 必须在 publish 之前：done 事件到达时 UI 会立刻 loadSessions()，
+	// 若 meta 尚未落盘，total 等字段会读到旧值（搭子复验观察 3）。
+	mergeMeta(s.Dir, map[string]any{"status": status, "finishedAt": time.Now().Format(time.RFC3339)})
 	hub.publish(status, map[string]any{
 		"session": s.ID,
 		"status":  status,
 		"dir":     s.Dir,
 	})
-	mergeMeta(s.Dir, map[string]any{"status": status, "finishedAt": time.Now().Format(time.RFC3339)})
 }
 
 // buildSystemPrompt 人设 + 语言 + 输出说明（§8 提示词外置，M1 内嵌默认）。

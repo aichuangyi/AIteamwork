@@ -19,7 +19,6 @@ const state = {
   reconnects: 0, // 重连限流计数：收到新消息才清零（B4）
   columns: {},         // speakerID -> {root, nameEl, stateEl, reasonEl, bodyEl, done}
   usage: {},           // speakerID -> {prompt, completion}
-  prices: {},          // speakerID -> {priceIn, priceOut}
 };
 
 /* ---------- 基础工具 ---------- */
@@ -91,9 +90,9 @@ const I18N = {
     newChat: "新建对话", recent: "最近会话", noSessions: "暂无会话",
     models: "模型", settings: "设置", quit: "退出",
     relay: "接力", roundtable: "圆桌",
-    quickTitle: "快速", quickMeta: "接力 · 1 轮", quickCost: "约 ¥0.02",
+    quickTitle: "快速", quickMeta: "接力 · 1 轮",
     quickDesc: "几个人依次发表意见，最后一位汇总。",
-    discTitle: "讨论", discMeta: "圆桌 · 辩到共识", discCost: "约 ¥0.15 起",
+    discTitle: "讨论", discMeta: "圆桌 · 辩到共识",
     discDesc: "先各自盲答，再互相辩论，直到没有异议；如果没有达成共识，会明确告诉你还差哪些意见。",
     topHint: "先在「模型」面板填好至少 3 个模型的 API Key",
     emptyTitle: "提出一个问题，多个模型轮流讨论直到共识",
@@ -108,7 +107,6 @@ const I18N = {
     labUILang: "界面语言", labZoom: "界面缩放",
     optZoomSm: "小", optZoomMd: "标准", optZoomLg: "大",
     labFoldSidebar: "启动即折叠侧栏",
-    labHideCost: "隐藏「本场消耗」费用条",
     labTimeout: "单次发言超时（秒）", labMaxRounds: "最大讨论轮数",
     labLang: "模型发言语言",
     labRevision: "启用第 2 轮修订（前 N-1 位修订自己上一版，末位出结论）",
@@ -123,9 +121,9 @@ const I18N = {
     newChat: "New chat", recent: "Recent", noSessions: "No sessions yet",
     models: "Models", settings: "Settings", quit: "Quit",
     relay: "Relay", roundtable: "Roundtable",
-    quickTitle: "Quick", quickMeta: "Relay · 1 round", quickCost: "≈ ¥0.02",
+    quickTitle: "Quick", quickMeta: "Relay · 1 round",
     quickDesc: "Models speak in turn; the last one summarizes.",
-    discTitle: "Discussion", discMeta: "Roundtable · to consensus", discCost: "≈ ¥0.15+",
+    discTitle: "Discussion", discMeta: "Roundtable · to consensus",
     discDesc: "Blind first answers, then debate until no objections; if no consensus, you'll be told exactly which views are still open.",
     topHint: "Fill API keys for at least 3 models in the Models panel first",
     emptyTitle: "Ask a question — the models debate until they agree",
@@ -140,7 +138,6 @@ const I18N = {
     labUILang: "UI language", labZoom: "Zoom",
     optZoomSm: "Small", optZoomMd: "Default", optZoomLg: "Large",
     labFoldSidebar: "Start with the sidebar collapsed",
-    labHideCost: "Hide the session cost bar",
     labTimeout: "Timeout per turn (s)", labMaxRounds: "Max rounds",
     labLang: "Model reply language",
     labRevision: "Enable revision pass 2 (first N-1 revise, the last concludes)",
@@ -368,13 +365,6 @@ function buildModelCard(m, idx, hasKey) {
   mcRow.append(field(L("模型名", "Model name"), modelInput), listBtn);
   card.append(mcRow, listBox);
 
-  const row2 = document.createElement("div");
-  row2.className = "field-row";
-  row2.append(
-    field(L("输入价(元/百万)", "Input ¥/1M"), numInput(m.priceIn, (v) => m.priceIn = v)),
-    field(L("输出价(元/百万)", "Output ¥/1M"), numInput(m.priceOut, (v) => m.priceOut = v)),
-  );
-  card.appendChild(row2);
 
   // 先建 Key 行：拉取清单要读这个输入框（允许先填 key 再保存）
   const key = buildKeyRow(m, idx, hasKey, keyBadge);
@@ -546,7 +536,6 @@ function renderSettings() {
   $("cfgUILang").value = s.uiLang === "en" ? "en" : "zh";
   $("cfgZoom").value = s.zoom || "md";
   $("cfgSidebarCollapsed").checked = !!s.sidebarCollapsed;
-  $("cfgHideCost").checked = !!s.hideCost;
   $("cfgTimeout").value = s.timeoutSec || 120;
   $("cfgMaxRounds").value = s.maxRounds || 5;
   $("cfgLanguage").value = s.language || "zh";
@@ -570,7 +559,6 @@ function syncSettingsFromUI() {
   s.uiLang = $("cfgUILang").value === "en" ? "en" : "zh";
   s.zoom = $("cfgZoom").value || "md";
   s.sidebarCollapsed = $("cfgSidebarCollapsed").checked;
-  s.hideCost = $("cfgHideCost").checked;
   s.timeoutSec = parseInt($("cfgTimeout").value, 10) || 120;
   s.maxRounds = parseInt($("cfgMaxRounds").value, 10) || 5;
   s.language = $("cfgLanguage").value || "zh";
@@ -620,7 +608,6 @@ function addModel() {
     keyRef: `model-${n}`,
     persona: "member",
     temp: 0.7,
-    priceIn: 2, priceOut: 8,
   });
   if (Array.isArray(state.config.hasKeys)) state.config.hasKeys.push(false);
   renderModels();
@@ -964,24 +951,16 @@ function markDone(speaker, usage, chars) {
   }
 }
 
-/* ---------- 费用估算（usage × 单价） ---------- */
+/* ---------- 本场用量（token 统计；费用估算已按用户要求移除） ---------- */
 
 function updateCost() {
-  let prompt = 0, completion = 0, cost = 0;
-  for (const [sid, u] of Object.entries(state.usage)) {
+  let prompt = 0, completion = 0;
+  for (const u of Object.values(state.usage)) {
     prompt += u.prompt;
     completion += u.completion;
-    const m = (state.config?.models || []).find((x) => x.id === sid);
-    if (m) {
-      cost += u.prompt / 1e6 * (m.priceIn || 0) + u.completion / 1e6 * (m.priceOut || 0);
-
-    }
   }
-  // 「设置 → 隐藏费用条」时整条收起（token 数一起藏，避免半截信息）
-  const hideCost = !!(state.config && state.config.settings && state.config.settings.hideCost);
-  $("costBar").hidden = hideCost || prompt + completion === 0;
+  $("costBar").hidden = prompt + completion === 0;
   $("tokenText").textContent = `${prompt + completion} tokens（入 ${prompt} / 出 ${completion}）`;
-  $("costText").textContent = `本场消耗 ¥${cost.toFixed(4)}`;
 }
 
 /* ---------- 会话导出（§8 两种格式） ---------- */
@@ -1216,12 +1195,6 @@ function bindUI() {
   $("cfgZoom").addEventListener("change", () => applyZoom($("cfgZoom").value));
   $("cfgSidebarCollapsed").addEventListener("change", () => {
     applySidebarCollapsed($("cfgSidebarCollapsed").checked);
-  });
-  $("cfgHideCost").addEventListener("change", () => {
-    if (state.config && state.config.settings) {
-      state.config.settings.hideCost = $("cfgHideCost").checked;
-    }
-    updateCost();
   });
   $("cfgUILang").addEventListener("change", () => {
     const lang = $("cfgUILang").value;

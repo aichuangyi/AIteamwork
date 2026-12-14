@@ -59,11 +59,23 @@ if errorlevel 1 (
     echo Copied to aiteamwork.exe
 )
 
-REM Version self-check: every built binary must carry the version string from version.go.
-REM Guards against a stale or mismatched exe slipping through (a stale root copy once fooled pi).
-powershell -NoProfile -Command "$m = Select-String -Path version.go -Pattern 'Version = [^0-9]*([0-9][0-9.]*)' -AllMatches; if (-not $m -or $m.Matches.Count -eq 0) { Write-Host '[ERROR] version self-check: cannot read Version from version.go'; exit 1 }; $ver = $m.Matches[0].Groups[1].Value; $ok = $true; foreach ($p in @('dist\aiteamwork.exe','aiteamwork.exe')) { if (-not (Test-Path $p)) { Write-Host ('[ERROR] missing ' + $p); $ok = $false; continue }; $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $p).Path); $text = [System.Text.Encoding]::ASCII.GetString($bytes); if ($text.Contains($ver)) { Write-Host ($p + ' carries version ' + $ver) } else { Write-Host ('[ERROR] ' + $p + ' does NOT carry version ' + $ver); $ok = $false } }; if (-not $ok) { exit 1 }; Write-Host ('[OK] version self-check passed: ' + $ver)"
+REM Version self-check: every built binary must carry the injected version string.
+REM Anchor is window.AITEAMWORK_VERSION (injected by server.go from version.go) so the
+REM version has a single source; a bare version string could also match static HTML text.
+REM [char]34 is used to build the needle so no double quotes appear inside this batch line.
+powershell -NoProfile -Command "$m = Select-String -Path version.go -Pattern 'Version = [^0-9]*([0-9][0-9.]*)' -AllMatches; if (-not $m -or $m.Matches.Count -eq 0) { Write-Host '[ERROR] version self-check: cannot read Version from version.go'; exit 1 }; $ver = $m.Matches[0].Groups[1].Value; $needle = 'window.AITEAMWORK_VERSION=' + [char]34 + $ver + [char]34; $ok = $true; foreach ($p in @('dist\aiteamwork.exe','aiteamwork.exe')) { if (-not (Test-Path $p)) { Write-Host ('[ERROR] missing ' + $p); $ok = $false; continue }; $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $p).Path); $text = [System.Text.Encoding]::ASCII.GetString($bytes); if ($text.Contains($needle)) { Write-Host ($p + ' carries version ' + $ver) } else { Write-Host ('[ERROR] ' + $p + ' does NOT carry version ' + $ver); $ok = $false } }; if (-not $ok) { exit 1 }; Write-Host ('[OK] version self-check passed: ' + $ver)"
 if errorlevel 1 (
     echo [ERROR] version self-check failed: binary version string does not match version.go
+    pause
+    exit /b 1
+)
+
+REM VCS provenance check: binary must come from a clean HEAD, not a dirty worktree.
+REM Catches a stale exe that no longer matches the current commit (dist was once built
+REM from an older commit plus uncommitted changes). go version -m embeds vcs metadata.
+powershell -NoProfile -Command "$rev = (git rev-parse HEAD).Trim(); $m = go version -m aiteamwork.exe; if ($m -match 'vcs.modified=true') { Write-Host '[ERROR] vcs.modified=true: binary built from a dirty worktree'; exit 1 }; if ($m -match 'vcs.revision=' -and $rev -ne '') { if ($m -notmatch [regex]::Escape($rev)) { Write-Host ('[ERROR] binary revision != HEAD: ' + $rev); exit 1 } }; Write-Host ('[OK] vcs provenance check passed, revision=' + $rev)"
+if errorlevel 1 (
+    echo [ERROR] vcs provenance check failed: binary does not match HEAD
     pause
     exit /b 1
 )

@@ -265,13 +265,6 @@ button { font-family: inherit; }
   display: flex; align-items: center; gap: 10px;
   font-weight: 600; font-size: 15px; color: var(--text);
 }
-.mc-cost {
-  font-size: 12px; font-weight: 500;
-  color: var(--muted);
-  background: var(--bg-4);
-  padding: 1px 8px;
-  border-radius: 999px;
-}
 .mc-meta { font-size: 12.5px; color: var(--accent); margin-top: 4px; }
 .mc-desc { font-size: 12.5px; color: var(--muted); line-height: 1.6; margin-top: 6px; }
 .home-foot {
@@ -505,7 +498,6 @@ select {
   margin-bottom: 8px;
 }
 .cost .tokens { color: var(--muted); }
-.cost.warn #costText { color: var(--warn); }
 
 .export-row { display: flex; gap: 8px; margin-bottom: 8px; }
 

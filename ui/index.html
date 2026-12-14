@@ -67,7 +67,7 @@
       <div class="spacer"></div>
       <span class="top-hint" id="topHint" data-i18n="topHint">先在「模型」面板填好至少 3 个模型的 API Key</span>
       <span class="head-quick">
-        <span class="ver" id="ver">v0.5.0</span>
+        <span class="ver" id="ver"></span>
         <button type="button" class="tq" data-theme-set="light" data-i18n-title="themeLight" title="亮色">☀</button>
         <button type="button" class="tq" data-theme-set="dark" data-i18n-title="themeDark" title="暗色">☾</button>
         <button type="button" class="tq" data-lang-set="zh" data-i18n-title="langZh" title="中文">中</button>
@@ -114,7 +114,7 @@
           <label class="mode-card active" data-mode="relay">
             <input type="radio" name="mode" value="relay" checked>
             <div class="mc-main">
-              <div class="mc-title"><span data-i18n="quickTitle">快速</span><span class="mc-cost" data-i18n="quickCost">约 ¥0.02</span></div>
+              <div class="mc-title"><span data-i18n="quickTitle">快速</span></div>
               <div class="mc-meta" data-i18n="quickMeta">接力 · 1 轮</div>
               <div class="mc-desc" data-i18n="quickDesc">几个人依次发表意见，最后一位汇总。</div>
             </div>
@@ -122,7 +122,7 @@
           <label class="mode-card" data-mode="roundtable">
             <input type="radio" name="mode" value="roundtable">
             <div class="mc-main">
-              <div class="mc-title"><span data-i18n="discTitle">讨论</span><span class="mc-cost" data-i18n="discCost">约 ¥0.15 起</span></div>
+              <div class="mc-title"><span data-i18n="discTitle">讨论</span></div>
               <div class="mc-meta" data-i18n="discMeta">圆桌 · 辩到共识</div>
               <div class="mc-desc" data-i18n="discDesc">先各自盲答，再互相辩论，直到没有异议；如果没有达成共识，会明确告诉你还差哪些意见。</div>
             </div>
@@ -195,9 +195,6 @@
                 <input type="checkbox" id="cfgSidebarCollapsed"> <span data-i18n="labFoldSidebar">启动即折叠侧栏</span>
               </label>
             </div>
-            <label class="check-row">
-              <input type="checkbox" id="cfgHideCost"> <span data-i18n="labHideCost">隐藏「本场消耗」费用条</span>
-            </label>
           </div>
 
           <div class="drawer-sec">
@@ -232,7 +229,7 @@
               <button class="ghost sm" id="btnOpenSessionsDir" data-i18n="btnOpenSessionsDir">打开会话目录</button>
             </div>
             <p class="hint" data-i18n="dataHint">绿色版：配置、Key、会话全部在 exe 同级目录，不写注册表、不写系统目录。</p>
-            <p class="hint" id="aboutVer">AIteamwork v0.5.0</p>
+            <p class="hint" id="aboutVer"></p>
           </div>
         </div>
         <div class="drawer-foot">
@@ -244,7 +241,6 @@
 
     <footer id="composer" hidden>
       <div class="cost" id="costBar" hidden>
-        <span id="costText">本场消耗 ¥0.00</span>
         <span class="tokens" id="tokenText">0 tokens</span>
       </div>
       <div class="export-row" id="exportRow" hidden>
