@@ -207,3 +207,24 @@
 - [x] `开发文档.md` §9：左侧栏描述与快捷入口条目同步更新为侧栏底部。
 - [x] 验证：`node --check ui/app.js` OK；运行时结构校验全过（ver-row 在侧栏、#ver 在 ver-row 内、8 处 data-theme-set/data-lang-set、head-quick 消失、settings-quick 存在、顶栏无 #ver），进程干净退出 code=0。
 - [x] 提交 `522fe99`（feat(ui): move quick theme/lang switcher and version to sidebar bottom; add same buttons in settings，4 files, 26+/16-）已推送 origin/main（`efa9b53..522fe99 main -> main`）。
+
+### 自动更新证据 — pi（v0.8.0，改进项 2 完成）
+- [x] 用户指令（改进项 2）：程序自动检查更新，有新版本可下载并升级（绿色版约束：更新包落在 exe 同级，不写系统目录）。设计定稿 `UPDATE-PLAN.md` 42 行。
+- [x] 新增 `update.go`（~539 行）：`updateAPIURL`（GitHub releases/latest，支持 env `AITEAMWORK_UPDATE_API` 覆盖以便 httptest/桩服务注入）/ `updateRootFn`（exe 同级 `update\`）/ `UpdateInfo` / `PendingUpdate` / `parseVer`·`compareVer`（数字逐段比较，容忍 v 前缀与 -pre 后缀）/ `readPendingState`·`writePendingState`·`clearPendingState`·`havePending` / `pickAsset`（大小写不敏感 glob `aiteamwork-v`，排除 `.sha256`）/ `checkUpdate`（15s 超时、`io.LimitReader 1<<20`、排除 draft/prerelease）/ `extractAndVerify`（解压后算 SHA256 与包内 `aiteamwork.exe.sha256` 比对，不一致即拒并清理残件）/ `downloadPendingUpdate`（10min）/ `swapBinary`（旧 exe → `.old`，写新失败回滚）/ `cleanupStaleBinaries` / `applyPendingOnStart` / `spawnApplyHelper` / `runUpdaterHelper`。
+- [x] 新增 `update_windows.go`（48 行）：`stillActive = 259`、`startDetached`（`DETACHED_PROCESS 0x8` + `HideWindow` + `Process.Release()`）、`waitProcessExit`（`GetExitCodeProcess` 轮询 200ms）；`update_other.go`（36 行）`Setsid` + `Signal(0)` 轮询。
+- [x] `config.go`：`Settings.AutoCheckUpdate *bool`（nil=开启）+ `autoCheckEnabled()` + `boolPtr`，默认模板置 true；`main.go` 启动最前助手分支 `parseApplyUpdateArgs` → `cleanupStaleBinaries()` → `applyPendingOnStart()`。
+- [x] `server.go` +88 行：`GET /api/update/check`（20s ctx；失败返 `{ok:false,error}` 而非 500）、`POST /api/update/download`（10min，返 `{ok:true,pending:true,version}`）、`POST /api/update/apply`（`spawnApplyHelper` 后 400ms `quitRequested`），均 `allowLocalOnly` + 方法校验。
+- [x] UI：`ui/index.html` 增 `#updateModal`（标题/版本对比/说明/状态/稍后/立即升级）+ 设置面板「更新」节（自动检查复选框 / 立即检查按钮 / 提示行）；`ui/app.js` 中英各 13 键 + `checkUpdate(silent)`/`showUpdateModal`/`doUpdateNow`/`doUpdateLater`，`DOMContentLoaded` 延迟 1.2s 静默检查（失败不打扰）；`ui/style.css` +43 行弹框样式（z-index 200，高于 toast 100）。
+- [x] 修三处 CSS 变量名错用：`.upd-vers` `--fg-dim`→`--muted`、`.upd-vers strong` `--fg`→`--text`、`.upd-notes` `--bg-1`→`--bg-3`（这三个变量不在 `:root`，会导致颜色失效）。
+- [x] 修「无资产仍可点稍后」：`showUpdateModal` 改为 `const canAuto = !!info.canAuto` 两按钮同时 `disabled = !canAuto`，状态行显示「此版本未附带自动更新包，请到发布页手动下载」。
+- [x] 测试 `update_test.go`（280 行，7 个新测试）：版本解析/比较、`pickAsset`、pending 状态读写、`checkUpdate` 桩响应（含 draft 排除）、`extractAndVerify` 校验成功与 sha256 不符拒绝、`swapBinary` 成功与回滚；辅助 `stubUpdateAPI`/`stubUpdateRoot`/`makeUpdateZip`/`serveZip`。
+- [x] 静态门禁：`gofmt -l .` 空、`go vet ./...` exit=0、`node --check ui/app.js` exit=0；全量测试 **70 顶层 PASS / 0 FAIL**、`ok aiteamwork 7.807s`（原 63 + 7）。
+- [x] `build.bat` 端到端：`dist\aiteamwork.exe` 与 `aiteamwork.exe` 均 carries version 0.8.0、`[OK] version self-check passed`、`[OK] vcs provenance check passed, revision=b29d7c39521dc4bf46183bff2ebd618582ce9eb2`（与 HEAD 一致）。
+- [x] 运行时冒烟 a（不可达更新源）：`AITEAMWORK_UPDATE_API=http://127.0.0.1:1/latest` → `status=200 ms=205`、`{"ok":false,"error":"连接更新服务器失败: ..."}`，fail-open 不崩；`/api/quit` 干净退出。
+- [x] 运行时冒烟 b（真实 GitHub）：`status=200 ms=2278`，`current=0.8.0`、`latest=0.7.0`、`hasNew=false`、`canAuto=false`、`pending=false`；确认 `CanAuto = HasNew && AssetURL != ""` 语义正确（当前线上最新即 0.7.0，故不提示）。
+- [x] 端到端「稍后」验证（scratch `e2e\` 下 exe 副本 + 伪造包 `pkg.zip` 3,146,135 B + node 桩服务 18099）：`/api/update/check` → `hasNew=true`/`canAuto=true`；`/api/update/download` → `{"ok":true,"pending":true,"version":"9.9.9"}`，落 `update\aiteamwork.exe.new`（7,797,248 B）+ `pending.json`（version/assetName/sha256/downloadedAt）。
+- [x] 端到端「下次启动自动安装」验证（同一 Bash 调用内闭环）：pending 存在时起 exe → 自动替换并拉起新实例（`waited_ms=0`，新 PID 49588）→ 新实例 `/api/config` 200（len=1205）、`/api/update/check` 正常 → `/api/quit` 干净退出 → 无 `aiteamwork.exe.old` 残留（`cleanupStaleBinaries` 已生效）、无残留进程。
+- [x] 浏览器 DOM 复测（连真实 HTTP `http://127.0.0.1:13886/`）全绿：`canAuto=true` 两按钮可用、状态行空；`canAuto=false` 两按钮 disabled + 正确中文提示；空 notes 隐藏；`.modal` z-index 200、`.modal-box` 背景 `rgb(22,27,34)`；按钮文案「立即升级」/「稍后（下次启动自动更新）」；侧栏 `.ver-row` 显示 `v0.8.0` + ☀/☾/中/EN。
+- [x] 文档同步：`CHANGELOG.md` 增 0.8.0 段（Added 8 条 + Changed 版本号）；`开发文档.md` §11 加 M6 行、§9 加「更新（v0.8.0）」节、§0 加 v0.8.0 行。
+- [x] 提交 `b29d7c3`（feat(update): auto check/download/apply + restart helper (v0.8.0)，13 files, 1206+/3-）已推送 origin/main（`2161a80..b29d7c3 main -> main`），HEAD 干净。
+- [ ] 待办（交用户决定）：是否用 `pack.bat` 出 `AIteamwork-v0.8.0.zip` 并发布 GitHub Release v0.8.0；发布后自动更新即可从 0.8.0 之后的版本真实生效（首次需手动下载一次）。
