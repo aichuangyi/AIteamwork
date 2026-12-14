@@ -71,9 +71,10 @@ if errorlevel 1 (
 )
 
 REM VCS provenance check: binary must come from a clean HEAD, not a dirty worktree.
-REM Catches a stale exe that no longer matches the current commit (dist was once built
-REM from an older commit plus uncommitted changes). go version -m embeds vcs metadata.
-powershell -NoProfile -Command "$rev = (git rev-parse HEAD).Trim(); $m = go version -m aiteamwork.exe; if ($m -match 'vcs.modified=true') { Write-Host '[ERROR] vcs.modified=true: binary built from a dirty worktree'; exit 1 }; if ($m -match 'vcs.revision=' -and $rev -ne '') { if ($m -notmatch [regex]::Escape($rev)) { Write-Host ('[ERROR] binary revision != HEAD: ' + $rev); exit 1 } }; Write-Host ('[OK] vcs provenance check passed, revision=' + $rev)"
+REM "Dirty" means tracked modifications (git diff --quiet); untracked files such as the
+REM buddy's own .dumate working dir do not change the binary and must not block a rebuild.
+REM go version -m embeds vcs metadata; revision must equal git rev-parse HEAD.
+powershell -NoProfile -Command "$rev = (git rev-parse HEAD).Trim(); $m = go version -m aiteamwork.exe; git diff --quiet 2>$null; if ($LASTEXITCODE -ne 0) { Write-Host '[ERROR] tracked worktree changes: binary built from a dirty HEAD'; exit 1 }; if ($m -match 'vcs.revision=' -and $rev -ne '') { if ($m -notmatch [regex]::Escape($rev)) { Write-Host ('[ERROR] binary revision != HEAD: ' + $rev); exit 1 } }; Write-Host ('[OK] vcs provenance check passed, revision=' + $rev)"
 if errorlevel 1 (
     echo [ERROR] vcs provenance check failed: binary does not match HEAD
     pause
