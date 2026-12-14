@@ -121,3 +121,22 @@ func TestDetectDuplicateBaseURLsNone(t *testing.T) {
 		t.Fatalf("dups = %v, want empty", dups)
 	}
 }
+func TestIsLocalBaseURL(t *testing.T) {
+	cases := []struct {
+		url  string
+		want bool
+	}{
+		{"http://127.0.0.1:8317/v1", true},
+		{"https://localhost:443/v1", true},
+		{"http://localhost.evil.com/v1", false}, // 前缀匹配会误判，精确 host 比对正确豁免
+		{"http://127.0.0.1.evil.com/v1", false},
+		{"https://api.example.com/v1", false},
+		{"", false},
+		{"::1", true},
+	}
+	for _, c := range cases {
+		if got := isLocalBaseURL(c.url); got != c.want {
+			t.Errorf("isLocalBaseURL(%q) = %v, want %v", c.url, got, c.want)
+		}
+	}
+}

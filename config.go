@@ -150,13 +150,27 @@ func loadModelNames() map[string]string {
 	return names
 }
 
-// isLocalBaseURL：127.0.0.1 / localhost 豁免（本地网关复用是正当用法，§7.5）。
+// isLocalBaseURL：127.0.0.1 / localhost / ::1 豁免（本地网关复用是正当用法，§7.5）。
+// 解析 host 精确比对，避免 http://localhost.evil.com 被前缀匹配误判为本地。
 func isLocalBaseURL(u string) bool {
+	u = strings.TrimSpace(u)
+	if u == "" {
+		return false
+	}
+	// 去 scheme
+	if i := strings.Index(u, "://"); i >= 0 {
+		u = u[i+3:]
+	}
+	// 去 path
+	if i := strings.Index(u, "/"); i >= 0 {
+		u = u[:i]
+	}
+	// 去 port：仅当恰好一个冒号时截取（IPv4/hostname:port）；IPv6 含多冒号不截
+	if strings.Count(u, ":") == 1 {
+		u = u[:strings.LastIndex(u, ":")]
+	}
 	host := strings.ToLower(u)
-	return strings.HasPrefix(host, "http://127.0.0.1") ||
-		strings.HasPrefix(host, "http://localhost") ||
-		strings.HasPrefix(host, "https://127.0.0.1") ||
-		strings.HasPrefix(host, "https://localhost")
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
 }
 
 // detectDuplicateBaseURLs：同 baseUrl 且同上游即报警（§7.4 决策 8：v0.4 改为

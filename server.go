@@ -124,6 +124,7 @@ func newMux(port int) *http.ServeMux {
 		}
 		keysMu.Lock()
 		keysData[body.KeyRef] = body.Key
+		keysLoadErr = nil // 重填成功后清除启动加载错误，UI 提示立即消失
 		keysMu.Unlock()
 		if err := saveKeys(); err != nil {
 			writeJSON(w, map[string]any{"error": err.Error()})

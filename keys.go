@@ -68,7 +68,12 @@ func loadKeys() error {
 	}
 	keysMu.Lock()
 	defer keysMu.Unlock()
-	return json.Unmarshal(plain, &keysData)
+	if err := json.Unmarshal(plain, &keysData); err != nil {
+		// 密文可解但 JSON 损坏：记 keysLoadErr 让 UI 提示「key 文件损坏，需重新填写」
+		keysLoadErr = errors.New("keys.dat 解密成功但内容损坏（JSON 解析失败），请重新填写 API Key")
+		return err
+	}
+	return nil
 }
 
 // saveKeys 写 keys.dat（JSON → DPAPI 加密 → 原子替换，0600）。
