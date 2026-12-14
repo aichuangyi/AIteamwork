@@ -39,7 +39,7 @@
 - [x] 审核 M4 切片 1（e08856f + a5e7359）：独立探针验证 P2 少数派逐条披露（数据/渲染/导出/事件）、§4.1 parked 披露、P3 Round 0 已忽略提示均通过；52 顶层 PASS、exe 7,107,584 B 含 0.4.0
 
 ### 未解决项与下一步
-- 重试与缺席（d05ba1e）引擎层已达标：四条口径中三条实测闭环（分母/共享预算/只在 engine 重试），第四条（连续缺席只提示）实测出 absent_decision；仍缺三项：未收敛路径的缺席披露（P2）、新行为落成仓库单测、UI 接 retry/absent/absent_decision。后续：补 P2 + 测试 + UI → 升 0.5.0 重出 exe。
+- M4 切片 2 已收口（当前 HEAD 44abbed / v0.5.0）：P2 缺席披露、五项新测试、UI 三事件、0.5.0 出包均已落地并实测；剩 P1 测试不稳定（闸位释放时机）待修；会话列表/历史回看与主题/语言/图标等新 UI 的点击路径仅 pi 自测，需人工双击确认。
 
 ### 关键证据及证据分析
 - `D:\桌面\Freetoken Router\go.mod:1-12` 与 `build.bat`、`ui.go:18-25`、`ui/` 目录：确认栈与打包方式。
@@ -68,6 +68,8 @@
 - 【自纠（本轮）】我首版探针误判「N=4 一家解析失败不应收敛」——严格多数 3/4 本就应收敛，且失败者以「解析失败」进少数派，属正确设计；已改写断言并补 N=3 全员防线用例，不计缺陷。
 - 【M4 切片 2 复验（搭子，d05ba1e）】① 接力单模型 500：尝试 3 次（含首次）、retry 事件 2、absent 事件 1、终态 done、黑板仅成功者 1 段、meta.absent 记录 model-1。② 上游 200 空正文：同样重试 3 次、不写空段。③ 接力全员缺席 → 终态 error、absent 事件 2。④ 圆桌 N=3 一家缺席 → 不收敛（分母未缩）、absent_decision 在连续 2 轮触发、重试事件 6（每轮 2 次 × 3 轮）、黑板 7 段。⑤ 圆桌 N=4 一家缺席 + 3 AGREE → 多数共识（3/4，1 位保留意见）、minorityMd=「model-2（缺席）：本轮缺席（HTTP 500…），视同 DISAGREE」，导出同带。静态：gofmt/build/vet/node --check 干净、52 顶层 PASS。
 - 【M4 切片 2 缺口（搭子）】P2≫ 未收敛路径的缺席不可见：实测 meta 键无 minorityMd 也无 absent（roundtable 未 mergeMeta absent，只有 relay 写），/api/export paste 仅 127 字符 board 内容、不提任何模型缺席——而这正是“缺席导致未能全员同意”最需说明的场景。修法：roundtable 收尾统一 mergeMeta(absent)，未收敛的 convergence 事件/导出附“缺席说明”。另有自邪：我首版探针问句文本含“缺席”二字，曾把导出断言判成假阳性，已改中性问句重测。
+- 【整体审核 HEAD 44abbed / v0.5.0（搭子，2026-12-14）】P2 已闭环：未收敛路径实测 meta 同时有 `absent` 与 `absentMd`、导出 236 字符含「缺席说明」（修前 127 字符零缺席）；收敛路径 `minorityMd` 保持「model-2（缺席）…视同 DISAGREE」。重试口径仍成立（尝试 3 次、retry=2、全员缺席=error）。UI 三事件已接，措辞三类分开（v-absent / 缺席说明 / 保留意见），缺席列标灰不隐藏。静态：gofmt/build/vet/node --check 干净、57 顶层 PASS、exe 7,584,256 B @06:25 含 0.5.0×4、build.bat 保留 node --check 门禁且图标 syso 已入库。
+- 【P1 测试不稳定（搭子）】17 次全量跑 2 次失败：`TestRoundtableNoConvergence` 0.00s 瞬时失败、`TestRetryEmptyResponseNotWritten` 0.93s；两例单独跑 5/5 均通过 → 非逻辑错而是跨用例状态/时序。根因：闸位在会话 goroutine 的 defer 里释放（engine.go:185），而 finishAs 先把 Status 置 done 再 publish（431-440）；测试用 Status!=running 轮询即返回，此刻 defer 未执行 → 下一例 startSession 撞「已有一场讨论正在进行」（解释了 0.00s 瞬时失败）。修法：Session 加 done chan 在 defer close，测试等 chan；每例开头 globalHub.resetLog()。
 
 ### 工具使用与问题反馈
 - 无阻塞。
@@ -140,3 +142,16 @@
 - [x] 运行时 DOM 验证（exe 端口 10636，CDP evaluate，视口 360×837）：初始 `#homeBox` display=flex、`#composer` display=none、`#modeTabs` 不存在、`#question` 在 homeBox 内、快速卡 `.active`+radio checked、讨论卡未选中、`#btnSend` disabled、`#stopRow` hidden、标语与模式卡文案正确。
 - [x] 交互验证：① 点讨论卡 → `.mode-card[data-mode=roundtable].active` + radio checked、快速卡取消高亮；② 输入问题 → `#btnSend` 解除禁用；③ 点快速卡切回 → relay 恢复 active+checked；④ 清空 → 发送按钮重新禁用；⑤ 无 Key（0 个）点开始 → warn toast「启动失败：至少需要 3 个填了 API Key 的模型（当前 0 个）」、首页保持可见、`#composer` 仍隐藏、发送按钮复原——失败留在首页；⑥ 设置面板 `#cfgMaxRounds` 值 = **5**；⑦ 切 EN → 模式卡文案切「Quick / Discussion / Relay · 1 round」、`htmlLang=en`，切回 zh 复原；⑧ 几何度量：`#homeBox` flex-grow=0、max-width=780px、align-self=stretch、boxH=stageH=655（窄视口下 boxW=stageW=110 铺满，宽屏由 margin auto 居中留白）；⑨ `POST /api/quit` 进程正常退出。
 - [x] 文档：`开发文档.md` §9 顶栏条目移除模式切换，新增「首页·大信息框（模式在发布任务时选定）」条目；设置面板条目补「最大轮数（默认 5，UI 与 §3.3 统一）」。
+
+### 搭子复验反馈与 flaky 修复证据 — pi（P1 阻塞项解除 + 出门条件达成）
+- [x] 搭子复验结论：上轮四项（P2 缺席披露闭环、重试口径、UI 三事件、产物与静态）**全部实测通过**；**P1 阻塞项 = 测试集 flaky**（17 次全量跑 2 次失败：`TestRoundtableNoConvergence` 0.00s 瞬时失败、`TestRetryEmptyResponseNotWritten` 0.93s 失败，单独跑 5/5 全过，判为跨用例状态/时序）。
+- [x] 根因确认（与搭子指认一致）：闸位在会话 goroutine 的 `defer` 里释放（`engine.go:185`），而 `finishAs` 先置 `Status=done` 再 publish（`engine.go:431-440`）；测试轮询 `Status != running` 返回时 defer 未执行 → 下一用例 `startSession` 撞「已有一场讨论正在进行」→ 0.00s Fatal。
+- [x] `engine.go`：`Session` 结构新增 `done chan struct{}`（注释说明等 chan 而非轮询 Status 的根因）；`startSession` 字面量加 `done: make(chan struct{})`；会话 goroutine defer 链把 `defer func(){close(s.done)}()` 注册在**最前**——defer 逆序执行，实际顺序为 `removeSession(sid)` → `<-relaySlot` → `close(s.done)`，保证测试看到 done 关闭时闸位已释放、会话已移除。
+- [x] 测试改造：`roundtable_test.go` 的 `waitStatus` 由轮询 Status 改为 `select { case <-s.done: 读 Status 比对 want; case <-time.After(timeout): false }`；`TestRoundtableConverges`/`TestRoundtableNoConvergence` 与 `retry_absent_test.go` 四处用例、`engine_test.go` 的 `TestStopHaltsUpstreamRequests`（确认 stopped 后等 `s.done` 再做「停止后无新请求」检查）在 `startSession` 前均加 `globalHub.resetLog()`，防上一场 retry/absent 事件混入统计。
+- [x] 门禁：`gofmt -l .` 干净、`go vet ./...` exit=0、`go build -ldflags "-s -w -H windowsgui"` exit=0。
+- [x] **出门条件达成**：全量测试 `go test -count=1 -v` **连跑 5 次全部 PASS=57 / FAIL=0**（搭子建议的「全量测试连跑 5 次无 FAIL」已落地）。
+- [x] `build.bat` 版本自检（搭子观察 1 的兜底，保留根目录 `aiteamwork.exe` 副本以满足用户双击习惯）：末尾新增单次 `powershell -NoProfile -Command`，从 `version.go` 用无引号正则 `Version = [^0-9]*([0-9][0-9.]*)` 提取版本串，再逐一校验 `dist\aiteamwork.exe` 与 `aiteamwork.exe` 的二进制 ASCII 内容 `Contains` 该版本串，任一缺失/不匹配即 `exit 1` + 报错。首版用 `for /f` 内嵌带 `\"` 转义引号的 PowerShell 被 cmd 解析破坏（`\"' -AllMatches... was unexpected at this time`），改为单次 PowerShell 调用后修复。
+- [x] `build.bat` 端到端跑通：`dist\aiteamwork.exe carries version 0.5.0`、`aiteamwork.exe carries version 0.5.0`、`[OK] version self-check passed: 0.5.0`，exit=0。
+- [x] 提交推送：`git add engine.go roundtable_test.go retry_absent_test.go engine_test.go build.bat` → commit `4549814` "fix(test): close flaky slot race via Session.done; build.bat version self-check" → push 成功（`44abbed..4549814 main -> main`，5 files changed, 46 insertions(+), 9 deletions(-)）。
+- [x] 搭子三条观察的处置：① exe 副本 → 保留副本 + `build.bat` 版本自检兜底（已实施）；② UI 点击路径为 CDP 自测，像素级/手感待用户双击确认（重点：会话回看只读、圆桌模式卡切换后第 2 轮修订项隐藏、亮/暗持久化）——**已交用户确认**；③ `maxRounds` 统一 5 确认正确。
+- [ ] 待办：等搭子复验修复 → 签字 v0.5.0；签字后开展 M4 剩余主体（**Claude/Gemini 适配优先**，再 DPAPI 新写、费用估算与单场上限降级、同 baseUrl 检测），M4 全部收尾后版本升 0.6.0。
