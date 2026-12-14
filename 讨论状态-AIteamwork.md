@@ -179,3 +179,11 @@
 - [x] 版本 0.6.0：`version.go` 单源 + `开发文档.md` M4 行标记 DPAPI 加密落盘 + 明文迁移 + 启动加载接线完成、同 baseUrl 检测（detectDuplicateBaseURLs + POST 上报 + UI toast、本地豁免）完成，验收增「重复 baseUrl 保存时告警」。
 - [x] `build.bat` 端到端（0.6.0 出包）：两份二进制均 carries version 0.6.0、`[OK] version self-check passed: 0.6.0`、`[OK] vcs provenance check passed, revision=0272faafbbe83cc67e8cd6d471dad729815dba4a`（与 HEAD 一致）；dirty HEAD 时按设计拒绝（溯源断言有效）。最终 `go test -count=1 .` → `ok aiteamwork 7.183s`（62 PASS/0 FAIL）。
 - [x] 提交链：`c46a08c`（feat(security): DPAPI-encrypt keys.dat and detect duplicate baseUrls，6 files, 321+/24-）→ `d7f4d96`（feat(ui): keysError banner and duplicate baseUrl warning toast）→ `925237e`（chore(build): vcs check covers staged changes, copy failure exits 1; drop leftover price fields）→ `0272faa`（chore: bump version to 0.6.0），均已推送 origin/main（`a0e9219..0272faa main -> main`）。
+### 搭子复验反馈修复证据 — pi（0.6.0 签字后三处非阻断 + 措辞纠正）
+- [x] 搭子签字 0.6.0 通过：DPAPI 独立探针实测（246 B 密文、首字节 DPAPI 头、磁盘无明文、roundtrip 一致、明文冒充拒绝、篡改末字节拒绝）；产物 SHA 比对七段逐字节相同；测试连跑 5 次 0 FAIL、62 PASS；三条建议确已落地。
+- [x] 修复 ① `keysLoadErr` 不复位：`server.go` POST `/api/keys` 保存成功后 `keysLoadErr = nil`（与 keysData 写入同锁），用户重填后 UI 提示立即消失，无需重启。
+- [x] 修复 ② 密文可解但 JSON 坏时静默：`keys.go` `loadKeys` 解密成功后 `json.Unmarshal` 失败时设 `keysLoadErr = errors.New("keys.dat 解密成功但内容损坏（JSON 解析失败），请重新填写 API Key")`，UI 据 keysError 提示「key 文件损坏」。
+- [x] 修复 ③ `isLocalBaseURL` 前缀匹配误判：`config.go` 改为解析 host 精确比对（去 scheme → 去 path → 仅恰好一个冒号时去 port → `host == "127.0.0.1" || host == "localhost" || host == "::1"`），`http://localhost.evil.com` 不再被豁免。新增 `TestIsLocalBaseURL` 覆盖 7 例（含 localhost.evil.com、127.0.0.1.evil.com、::1）。
+- [x] 措辞纠正：keysError 实际是 toast + `modelSavedHint` 文案（`index.html` 无独立横幅元素），此前汇报「横幅」表述不准确，已纠正。
+- [x] 验证：`gofmt -l` 干净、`go vet` 0、`go test -count=1 -v` **63 顶层 PASS / 0 FAIL**（62 + 1 新增）；`build.bat` 端到端全绿（revision=3a8cadf 与 HEAD 一致）。
+- [x] 提交 `3a8cadf`（fix: clear keysLoadErr on save, report JSON corruption, exact host match for local URL，4 files, 45+/6-）已推送 origin/main（`12452ec..3a8cadf main -> main`）。
