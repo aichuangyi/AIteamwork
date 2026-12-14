@@ -198,3 +198,12 @@
 - [x] 提交链：`699027e`（feat(m5): green version packaging - pack.bat zip + README/CHANGELOG, bump version to 0.7.0，6 files, 285+/3-）→ `efa9b53`（docs: add M5 evidence）均已推送 origin/main（`333dc65..efa9b53 main -> main`）。
 - [x] GitHub Release 发布（参照 FTR 发布方式：Git Credential Manager 取 PAT → GitHub API 建 Release + 上传资产，无需用户参与）：`v0.7.0` Release `481703562` 已发布（tag=v0.7.0、正式版非草稿），附件 `AIteamwork-v0.7.0.zip`（3,066,646 B）上传成功，下载链接 `https://github.com/aichuangyi/AIteamwork/releases/download/v0.7.0/AIteamwork-v0.7.0.zip` HEAD 探测 HTTP 200、Content-Length 与本地一致。用户从 Releases 页可直接下载绿色版。
 - [x] M0–M5 全部完成：M0 地基（0.1.0）→ M1 接力（0.2.0）→ M2 流式（0.3.0）→ M3 圆桌（0.4.0）→ M4 重试/缺席 + DPAPI + 同 baseUrl（0.5.0/0.6.0）→ M5 绿色版打包（0.7.0）。
+
+### 侧栏底部快捷入口迁移证据 — pi（v0.7.0 后 UI 完善第一项）
+- [x] 用户指令：参照 freetoken 左下角——左下角加四个图标切换亮色/暗色/中文/英文，版本号也移到这里；设置面板中同样增加相同选项设置。
+- [x] `ui/index.html`：① `#sidebar .side-foot` 底部加 `.ver-row`（版本号 `#ver` + `.theme-quick` 四个 `.tq` 按钮：☀/☾ 切主题、中/EN 切语言，`data-theme-set`/`data-lang-set` 属性）；② 移除 `#topbar` 内 `.head-quick` 组（版本号与四按钮迁到侧栏底部，顶栏更简洁）；③ 设置面板「外观与语言」section 加 `.settings-quick`（同款四按钮，与主题/语言下拉并存，两处选中态经 `applyTheme`/`applyLang` 全局同步）；④ 顺手清掉 composer 末尾遗留的重复 `</footer>`。
+- [x] `ui/style.css`：`.head-quick` 样式换成 `.ver-row`（flex + border-top 分隔）/`.theme-quick`（margin-left:auto）/`.settings-quick`，保留 `.tq` 样式。
+- [x] `ui/app.js`：仅更新三处注释（applyLang/applyTheme/bindUI 的「顶栏快捷」→「侧栏底部 + 设置面板」），**逻辑零改动**——全局 class 绑定自动覆盖两处副本。
+- [x] `开发文档.md` §9：左侧栏描述与快捷入口条目同步更新为侧栏底部。
+- [x] 验证：`node --check ui/app.js` OK；运行时结构校验全过（ver-row 在侧栏、#ver 在 ver-row 内、8 处 data-theme-set/data-lang-set、head-quick 消失、settings-quick 存在、顶栏无 #ver），进程干净退出 code=0。
+- [x] 提交 `522fe99`（feat(ui): move quick theme/lang switcher and version to sidebar bottom; add same buttons in settings，4 files, 26+/16-）已推送 origin/main（`efa9b53..522fe99 main -> main`）。
