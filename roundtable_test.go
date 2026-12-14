@@ -103,19 +103,19 @@ func roundtableModels(srvURL string) []ModelConfig {
 	return []ModelConfig{mk("model-a", "proposer"), mk("model-b", "reviewer"), mk("model-c", "synthesizer")}
 }
 
-// waitStatus 轮询会话终态（done/stopped/error）。
+// waitStatus 等会话终态。等 s.done 关闭而非轮询 Status：Status 在 finishAs 里先置位，
+// 而 relaySlot 在会话 goroutine 的 defer 里才释放——轮询 Status 会在资源释放前返回，
+// 下一用例 startSession 会撞「已有一场讨论正在进行」（测试集 flaky 根因）。
 func waitStatus(s *Session, want string, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	select {
+	case <-s.done:
 		s.mu.Lock()
 		st := s.Status
 		s.mu.Unlock()
-		if st == want {
-			return true
-		}
-		time.Sleep(10 * time.Millisecond)
+		return st == want
+	case <-time.After(timeout):
+		return false
 	}
-	return false
 }
 
 // collectEvents 订阅 globalHub 并收集事件直到出现目标类型或超时。
@@ -148,6 +148,8 @@ func TestRoundtableConverges(t *testing.T) {
 	cfg.Settings.TimeoutSec = 30
 	models := roundtableModels(srv.URL)
 
+	// 防跨用例事件串场：清掉上一场 retry/absent 事件（startSession 内也会再清一次）
+	globalHub.resetLog()
 	s, err := startSession(cfg, models, "如何评估推理能力？", "roundtable")
 	if err != nil {
 		t.Fatal(err)
@@ -323,6 +325,8 @@ func TestRoundtableNoConvergence(t *testing.T) {
 	cfg.Settings.TimeoutSec = 30
 	models := roundtableModels(srv.URL)
 
+	// 防跨用例事件串场：清掉上一场 retry/absent 事件（startSession 内也会再清一次）
+	globalHub.resetLog()
 	s, err := startSession(cfg, models, "如何评估推理能力？", "roundtable")
 	if err != nil {
 		t.Fatal(err)

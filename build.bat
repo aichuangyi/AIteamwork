@@ -59,6 +59,14 @@ if errorlevel 1 (
     echo Copied to aiteamwork.exe
 )
 
+REM Version self-check: every built binary must carry the version string from version.go.
+REM Guards against a stale or mismatched exe slipping through (a stale root copy once fooled pi).
+powershell -NoProfile -Command "$m = Select-String -Path version.go -Pattern 'Version = [^0-9]*([0-9][0-9.]*)' -AllMatches; if (-not $m -or $m.Matches.Count -eq 0) { Write-Host '[ERROR] version self-check: cannot read Version from version.go'; exit 1 }; $ver = $m.Matches[0].Groups[1].Value; $ok = $true; foreach ($p in @('dist\aiteamwork.exe','aiteamwork.exe')) { if (-not (Test-Path $p)) { Write-Host ('[ERROR] missing ' + $p); $ok = $false; continue }; $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $p).Path); $text = [System.Text.Encoding]::ASCII.GetString($bytes); if ($text.Contains($ver)) { Write-Host ($p + ' carries version ' + $ver) } else { Write-Host ('[ERROR] ' + $p + ' does NOT carry version ' + $ver); $ok = $false } }; if (-not $ok) { exit 1 }; Write-Host ('[OK] version self-check passed: ' + $ver)"
+if errorlevel 1 (
+    echo [ERROR] version self-check failed: binary version string does not match version.go
+    pause
+    exit /b 1
+)
 echo.
 echo [OK] dist\aiteamwork.exe
 echo Run: double-click aiteamwork.exe

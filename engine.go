@@ -95,6 +95,12 @@ type Session struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	Status string // running | done | stopped | error
+
+	// done 在会话 goroutine 完全收尾（removeSession + 释放 relaySlot）后关闭。
+	// 测试等此通道而非轮询 Status：Status 在 finishAs 里先置位，而闸位在 goroutine
+	// 的 defer 里才释放——轮询 Status 会早于资源释放返回，下一用例 startSession
+	// 会撞「已有一场讨论正在进行」（测试集 flaky 根因）。
+	done chan struct{}
 }
 
 var (
@@ -169,7 +175,7 @@ func startSession(cfg *AppConfig, models []ModelConfig, question, mode string) (
 	s := &Session{
 		ID: sid, Dir: dir, Mode: mode, BoardPath: boardPath,
 		Question: question, Models: models,
-		cancel: cancel, Status: "running",
+		cancel: cancel, Status: "running", done: make(chan struct{}),
 	}
 	registerSession(s)
 	writeMeta(dir, map[string]any{
@@ -182,6 +188,9 @@ func startSession(cfg *AppConfig, models []ModelConfig, question, mode string) (
 	globalHub.resetLog()
 	handedOff = true // 闸位移交给会话 goroutine 释放
 	go func() {
+		// defer 逆序执行：removeSession → 释放闸位 → close(done)。
+		// done 是「会话完全收尾（含闸位释放）」的信号，测试等它而非轮询 Status。
+		defer func() { close(s.done) }()
 		defer func() { <-relaySlot }() // 会话结束（含停止/出错）释放闸位
 		defer removeSession(sid)
 		switch s.Mode {

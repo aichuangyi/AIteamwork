@@ -98,6 +98,8 @@ func TestRelayRetryExhaustedThenAbsent(t *testing.T) {
 	cfg.Settings.EnableRevision = false
 	cfg.Settings.TimeoutSec = 20
 
+	// 防跨用例事件串场：清掉上一场 retry/absent 事件（startSession 内也会再清一次）
+	globalHub.resetLog()
 	s, err := startSession(cfg, relayModels(srv.URL), "how to evaluate?", "relay")
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +158,8 @@ func TestRetryEmptyResponseNotWritten(t *testing.T) {
 	cfg.Settings.EnableRevision = false
 	cfg.Settings.TimeoutSec = 20
 
+	// 防跨用例事件串场：清掉上一场 retry/absent 事件（startSession 内也会再清一次）
+	globalHub.resetLog()
 	s, err := startSession(cfg, relayModels(srv.URL), "empty response?", "relay")
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +194,8 @@ func TestRelayAllAbsentIsError(t *testing.T) {
 	cfg.Settings.EnableRevision = false
 	cfg.Settings.TimeoutSec = 10
 
+	// 防跨用例事件串场：清掉上一场 retry/absent 事件（startSession 内也会再清一次）
+	globalHub.resetLog()
 	s, err := startSession(cfg, relayModels(srv.URL), "all down?", "relay")
 	if err != nil {
 		t.Fatal(err)
@@ -231,6 +237,8 @@ func TestRoundtableAbsentKeepsDenominatorAndDiscloses(t *testing.T) {
 	cfg.Settings.MaxRounds = 1
 	cfg.Settings.TimeoutSec = 20
 
+	// 防跨用例事件串场：清掉上一场 retry/absent 事件（startSession 内也会再清一次）
+	globalHub.resetLog()
 	s, err := startSession(cfg, roundtableModels(srv.URL), "how to evaluate?", "roundtable")
 	if err != nil {
 		t.Fatal(err)

@@ -222,6 +222,8 @@ func TestStopHaltsUpstreamRequests(t *testing.T) {
 			APIKey: "k", Caps: Capabilities{SupportsSystem: true, SupportsTemperature: true}},
 	}
 
+	// 防跨用例事件串场：清掉上一场 retry/absent 事件（startSession 内也会再清一次）
+	globalHub.resetLog()
 	s, err := startRelay(cfg, models, "停止验证问题")
 	if err != nil {
 		t.Fatal(err)
@@ -258,6 +260,12 @@ func TestStopHaltsUpstreamRequests(t *testing.T) {
 		t.Fatalf("停止后会话状态应为 stopped，实际 %q", st)
 	}
 
+	// 等会话 goroutine 完全收尾（释放闸位 + close done），避免下一用例撞闸位
+	select {
+	case <-s.done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("会话 goroutine 未在 10s 内收尾（done 未关闭）")
+	}
 	// 停止后无新请求：计数短窗内不增长
 	before := atomic.LoadInt32(&reqs)
 	time.Sleep(300 * time.Millisecond)
