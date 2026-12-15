@@ -231,3 +231,14 @@
 - [x] GitHub Release `v0.8.0` 已发布（自主完成，同 v0.7.0 流程）：Release id `482411583`（正式版、非草稿、非预发布），附件 `AIteamwork-v0.8.0.zip`（asset id `882162075`、3,151,416 B、state=uploaded）。公开 API `releases/latest` 返回 `tag=v0.8.0`（无鉴权可读），下载链接 `releases/download/v0.8.0/AIteamwork-v0.8.0.zip` HEAD 探测 HTTP 200、`Content-Length=3151416` 与本地一致。
 - [x] 发布后真实回归：起 `dist\aiteamwork.exe`（pid 39552、port 14281）→ `GET /api/update/check` `ok=true`、`check_ms=1690`，`current=0.8.0`、`latest=0.8.0`、`assetName=AIteamwork-v0.8.0.zip`、`assetUrl` 已解析、`hasNew=false`、`canAuto=false` → `POST /api/quit` 干净退出（alive=False）。证明 `pickAsset` 对真实 release 资产列表工作正常，且当前版本不会误提示升级。
 - [x] 升级口径：0.7.0 及更早无内置自动更新，需手动下载覆盖（保留 exe 同级 `config.json`/`keys.dat`/`sessions`）；从 0.8.0 起后续版本可自动升级（下次发布 >0.8.0 时首轮真实生效）。
+
+### 界面紧凑化证据 — pi（v0.8.0 后 UI 完善第二项）
+- [x] 用户指令：① 默认窗口太大、内部空白多，调整窗口大小使界面更紧凑；② 对话框下面的「快速 / 讨论」太大、内容太多，改成单选框，紧凑，名称后加问号，悬停问号显示说明。
+- [x] `desktop_windows.go` `windowSize`：默认 1440×900 → **1120×740**，屏幕占比 92%→**88%**，下限 1000×640 → 980×620（紧凑布局：侧栏 250px + 主区）。
+- [x] `ui/index.html`：双模式卡（标题 + meta + 长描述）→ **横向紧凑单选 chip**：`label.mode-card` 内 `input[type=radio]` + 标题 span + `.mc-help`（`data-i18n-title="quickDesc/discDesc"`，`tabindex=0`，文案 `?`）；删除 `.mc-main/.mc-meta/.mc-desc` 元素。结构保留 `class="mode-card"` + `data-mode` + radio，`selectMode` 与事件绑定（app.js:266 / :1242）零改动继续工作。
+- [x] `ui/style.css`：`.mode-cards` grid 两栏 → **横向 flex**；`.mode-card` 改 chip（inline-flex、padding 8px 14px、圆角 10px、字号 14px）；新增 `.mc-help`（16px 圆形问号、hover 变 accent 色）；首页大信息框 `max-width 780→720px`、`gap 18→14px`、`padding 40/28/32 → 26/24/22px`；问题输入框 `min-height 92→72px`。删净旧 `.mc-main/.mc-meta/.mc-desc`（编辑中曾残留破损 `.mc-title` 块缺收尾括号，已清除）。
+- [x] tooltip 复用现有 `data-i18n-title` 机制（applyLang 里 `el.title = t` + `aria-label`），说明文案复用 I18N 已有 quickDesc/discDesc（中英齐全），无新增 i18n 键。
+- [x] 验证：`node --check ui/app.js` exit=0、`go vet ./...` exit=0、`go build -ldflags "-s -w -H windowsgui"` exit=0（dist exe 7,797,248 B）；CSS 括号配平 187/187；全量测试 **70 PASS / 0 FAIL**、`ok aiteamwork`。
+- [x] 运行时核验（连真实 HTTP `http://127.0.0.1:7547/`，pid 22688）：服务出的 HTML 含 `mc-help` ×2、`data-i18n-title="quickDesc/discDesc"` ×2，无 `mc-meta/mc-desc/mc-main` 残留，`class="mode-card` 匹配 = 容器 + 2 label；CSS 含 `.mode-cards { display: flex`、`.mc-help {`、`max-width: 720px`，旧 `grid-template-columns: 1fr 1fr` 已消失；`selectMode`/`data-i18n-title` 在服务出的 app.js 中完好。**本轮浏览器 guest 不可用，未做像素级 DOM 测量**（布局以 CSS 规则与服务内容核验为准），待用户双击确认观感。
+- [x] 文档同步：`开发文档.md` §9 首页条目改写为紧凑单选 chip + 窗口 1120×740；`CHANGELOG.md` 0.8.0 Changed 增「界面紧凑化」一条。
+- [x] 提交 `c50ada2`（ui: compact window 1120x740 and compact radio mode picker with help tooltip，5 files）已推送 origin/main（`821ff28..c50ada2 main -> main`），HEAD 干净。
