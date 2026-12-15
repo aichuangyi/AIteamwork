@@ -327,3 +327,10 @@
 - `checkConvergence`/`applyVerdictToLedger` 的**现有签名与旧行为**（chair 参数可选、空串退化），M3/M4 签字基础不回归；
 - Round 0 盲答语义、围栏唯一标识、open 只能 raisedBy 关闭、parked 反滥用（M3 已验）；
 - 导出 paste/full 双格式结构（只增chairRuling/position 披露，不重排）。
+
+### 搭子反馈处理（2026-12-15，M7/v0.9.0 复核后）
+
+- [x] **M7/v0.9.0 签字通过**：搭子四项验收实测复核（API 调用计数 4、board.md 锚点 4、缺小节/6 条截断/`[bogus]` 标签三条注记、导出含「谁改了什么」+「未处置」）全部复现通过。
+- [x] **P3 格式瑕疵导出段**（`7aa9158`）：`renderRelayChanges` 增「格式瑕疵（未按机读格式作答，主席处置仅供参考）」段（模型 → note 列表，有 note 即渲染），`TestRelayMissingSectionAndUndisposed` 补导出断言；`go test ./...` 通过。
+- [x] **稳定性门禁入出包条件**（`6146aad` + `7aa9158`）：`build.bat` 全量测试连跑 5 次全绿门（`for /l` 循环 + GREEN 计数）+ `pack.bat` 注释写明出包前置四条件（语法门/稳定性门禁/版本自检/vcs 溯源）；门禁实测 5/5 绿后出包。
+- [x] **M8 设计 diff**（`3dd5acc`）：见上节六部分，已呈搭子复核 §3.2/§3.3/§4 口径（position 落盘、台账定额喂料、collectMinority 排除主席、Label 拆行、分母口径），**复核通过前不动码**。
