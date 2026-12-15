@@ -205,11 +205,11 @@ button { font-family: inherit; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
+  gap: 14px;
   width: 100%;
-  max-width: 780px;
+  max-width: 720px;
   margin: 0 auto;
-  padding: 40px 28px 32px;
+  padding: 26px 24px 22px;
   background: var(--bg-2);
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -223,7 +223,7 @@ button { font-family: inherit; }
   width: 100%;
   box-sizing: border-box;
   resize: vertical;
-  min-height: 92px;
+  min-height: 72px;
   max-height: 220px;
   background: var(--bg-3);
   border: 1px solid var(--border);
@@ -236,19 +236,22 @@ button { font-family: inherit; }
   outline: none;
 }
 .mode-cards {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  display: flex;
+  gap: 10px;
   width: 100%;
 }
 .mode-card {
-  display: flex;
-  gap: 10px;
-  padding: 14px 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
   background: var(--bg-3);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 10px;
   cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
   transition: border-color .15s, background .15s;
 }
 .mode-card:hover { border-color: var(--border-2); }
@@ -257,17 +260,26 @@ button { font-family: inherit; }
   background: rgba(79,156,249,.08);
 }
 .mode-card input[type="radio"] {
-  margin-top: 4px;
   flex: 0 0 auto;
   accent-color: var(--accent);
 }
-.mc-main { min-width: 0; }
-.mc-title {
-  display: flex; align-items: center; gap: 10px;
-  font-weight: 600; font-size: 15px; color: var(--text);
+.mc-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 14px; color: var(--text); }
+.mc-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--bg-4);
+  border: 1px solid var(--border-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
 }
-.mc-meta { font-size: 12.5px; color: var(--accent); margin-top: 4px; }
-.mc-desc { font-size: 12.5px; color: var(--muted); line-height: 1.6; margin-top: 6px; }
+.mc-help:hover { color: var(--accent); border-color: var(--accent); }
 .home-foot {
   display: flex; align-items: center; gap: 14px;
   width: 100%;

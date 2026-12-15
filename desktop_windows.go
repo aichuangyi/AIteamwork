@@ -19,24 +19,24 @@ var (
 	procGetModuleHandleW = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
 )
 
-// windowSize 窗口取屏幕的 92%（显示器普遍 1080p 起步，直接给足空间）
+// windowSize 窗口取屏幕的 88%（紧凑布局：侧栏 250px + 主区，避免大屏大量留白）
 func windowSize() (uint, uint) {
-	w, h := 1440, 900
+	w, h := 1120, 740
 	if sw, _, _ := procGetSystemMetrics.Call(0); sw > 0 {
-		if int(sw)*92/100 < w {
-			w = int(sw) * 92 / 100
+		if int(sw)*88/100 < w {
+			w = int(sw) * 88 / 100
 		}
 	}
 	if sh, _, _ := procGetSystemMetrics.Call(1); sh > 0 {
-		if int(sh)*92/100 < h {
-			h = int(sh) * 92 / 100
+		if int(sh)*88/100 < h {
+			h = int(sh) * 88 / 100
 		}
 	}
-	if w < 1000 {
-		w = 1000
+	if w < 980 {
+		w = 980
 	}
-	if h < 640 {
-		h = 640
+	if h < 620 {
+		h = 620
 	}
 	return uint(w), uint(h)
 }
