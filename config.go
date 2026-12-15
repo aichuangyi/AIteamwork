@@ -20,7 +20,7 @@ type Settings struct {
 	Mode             string `json:"mode"`             // relay | roundtable
 	MaxRounds        int    `json:"maxRounds"`        // 讨论模式最大轮数（默认 5）；v1.3 起快速模式固定四段，不再读这个门控
 	TurnOrder        string `json:"turnOrder"`        // 暂不生效（M1 接力恒串行）
-	ContextStrategy  string `json:"contextStrategy"`  // 暂不生效（M1 接力恒 full）
+	ContextStrategy  string `json:"contextStrategy"`  // 喂料档位：digest（默认，§3.2 定额四块）| full（旧全历史，可选回退）
 	HistoryTurns     int    `json:"historyTurns"`     // 暂不生效
 	IncludeReasoning bool   `json:"includeReasoning"` // 暂不生效
 	Language         string `json:"language"`         // 模型发言语言：zh | en（进提示词）
@@ -75,7 +75,7 @@ func defaultConfig() *AppConfig {
 		Version: 1,
 		Settings: Settings{
 			Mode: "relay", MaxRounds: 5,
-			TurnOrder: "serial", ContextStrategy: "full", HistoryTurns: 0,
+			TurnOrder: "serial", ContextStrategy: "digest", HistoryTurns: 0,
 			IncludeReasoning: false, Language: "zh",
 			TimeoutSec: 120, Retries: 2,
 			Theme: "dark", UILang: "zh", Zoom: "md",

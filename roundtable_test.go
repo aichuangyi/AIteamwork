@@ -62,21 +62,21 @@ func (rm *roundtableMock) handler(w http.ResponseWriter, r *http.Request) {
 			say("两者结合：分维度打底，端到端校验。\n\n```aiteamwork-verdict\n" +
 				"{\"positions\":[\"两者结合\"],\"new_issues\":[]}\n```\n")
 		}
-	case n == 2: // Round 1 辩论：AGREE + steelman 覆盖 + 关闭自己提出的议题
+	case n == 2: // Round 1：主席 = models[(1-1) mod 3] = model-a（当轮不表态、只裁决）；
+		// 另外两位是投票成员：AGREE + steelman 覆盖在场其他模型 + 关闭自己提出的议题。
 		switch key {
 		case "model-a":
-			say("同意端到端校验。\n\n```aiteamwork-verdict\n" +
-				"{\"verdict\":\"AGREE\",\"steelman\":[{\"target\":\"model-b\",\"summary\":\"端到端评测更真实\"}," +
-				"{\"target\":\"model-c\",\"summary\":\"两者结合更稳\"}],\"objections\":[{\"id\":\"I1\",\"status\":\"addressed\",\"reason\":\"成本已按预算封顶\"}]," +
-				"\"new_issues\":[]}\n```\n")
+			say("本轮结论：分维度打底、端到端校验，成本封顶。\n\n```aiteamwork-verdict\n" +
+				"{\"chair_ruling\":\"采纳\",\"positions\":[\"分维度打底 + 端到端校验\"],\"references\":[\"I1\",\"I2\"]," +
+				"\"changes\":[\"关闭 I1：成本按预算封顶\",\"采纳 I2：窗口放宽到两周\"]," +
+				"\"objections\":[{\"id\":\"I1\",\"status\":\"resolved\",\"reason\":\"成本已按预算封顶\"}]}\n```\n")
 		case "model-b":
 			say("同意分维度打底。\n\n```aiteamwork-verdict\n" +
-				"{\"verdict\":\"AGREE\",\"steelman\":[{\"target\":\"model-a\",\"summary\":\"分维度评测成本可控\"}," +
-				"{\"target\":\"model-c\",\"summary\":\"两者结合更稳\"}],\"objections\":[{\"id\":\"I2\",\"status\":\"resolved\",\"reason\":\"时间窗口已放宽到两周\"}]," +
-				"\"new_issues\":[]}\n```\n")
+				"{\"verdict\":\"AGREE\",\"position\":\"端到端为主、分维度打底\",\"steelman\":[{\"target\":\"model-a\",\"summary\":\"分维度评测成本可控\"}," +
+				"{\"target\":\"model-c\",\"summary\":\"两者结合更稳\"}],\"objections\":[{\"id\":\"I2\",\"status\":\"resolved\",\"reason\":\"时间窗口已放宽到两周\"}],\"new_issues\":[]}\n```\n")
 		default:
 			say("两个方案都成立。\n\n```aiteamwork-verdict\n" +
-				"{\"verdict\":\"AGREE\",\"steelman\":[{\"target\":\"model-a\",\"summary\":\"分维度评测成本可控\"}," +
+				"{\"verdict\":\"AGREE\",\"position\":\"两者结合\",\"steelman\":[{\"target\":\"model-a\",\"summary\":\"分维度评测成本可控\"}," +
 				"{\"target\":\"model-b\",\"summary\":\"端到端评测更真实\"}],\"objections\":[],\"new_issues\":[]}\n```\n")
 		}
 	default: // 结论轮：综合结论（不带表态块）
@@ -195,6 +195,25 @@ func TestRoundtableConverges(t *testing.T) {
 	if conv, _ := m["converged"].(bool); !conv {
 		t.Fatalf("meta.converged 应为 true: %v", m["converged"])
 	}
+	// §3.2 主席轮换写死：Round 1 主席恒 model-a（models[(1-1) mod 3]），裁决与立场进 meta
+	cbr, _ := m["chairByRound"].([]any)
+	if len(cbr) != 1 {
+		t.Fatalf("meta.chairByRound 应记录 1 轮，got %v", m["chairByRound"])
+	}
+	first, _ := cbr[0].(map[string]any)
+	if first["chair"] != "model-a" || first["ruling"] != chairRulingAdopt || first["ok"] != true {
+		t.Fatalf("Round 1 主席应为 model-a 且裁决=采纳，got %v", cbr[0])
+	}
+	if ruling, _ := m["chairRuling"].(string); ruling != chairRulingAdopt {
+		t.Fatalf("meta.chairRuling 应为采纳，got %v", m["chairRuling"])
+	}
+	if posMap, _ := m["positions"].(map[string]any); len(posMap) == 0 {
+		t.Fatalf("meta.positions 必须落盘（§3.2 第 ④ 块唯一数据源），got %v", m["positions"])
+	}
+	// Label 两行：投票成员行（非主席 2/2）+ 主席裁决行
+	if label, _ := m["label"].(string); !strings.HasPrefix(label, "非主席全票 2/2") || !strings.Contains(label, "chair: 采纳") {
+		t.Fatalf("meta.label 应为两行（投票成员行 + 主席裁决行），got %q", label)
+	}
 
 	// ledger.json：存在、open=0、I1 addressed / I2 resolved
 	lb, err := os.ReadFile(filepath.Join(s.Dir, "ledger.json"))
@@ -216,11 +235,11 @@ func TestRoundtableConverges(t *testing.T) {
 		}
 		return ""
 	}
-	if statusOf("I1") != issueAddressed || statusOf("I2") != issueResolved {
+	if statusOf("I1") != issueResolved || statusOf("I2") != issueResolved {
 		t.Fatalf("议题关闭错误: I1=%s I2=%s（台账 %+v）", statusOf("I1"), statusOf("I2"), ledger.Issues)
 	}
 
-	// 事件：blind round_start、3 条 AGREE verdict、convergence converged=true
+	// 事件：blind round_start、2 条 AGREE verdict（主席不投票）、convergence converged=true
 	evs := collectEvents(globalHub, "convergence", 10*time.Second)
 	var (
 		blind, parallel, converge bool
@@ -252,8 +271,8 @@ func TestRoundtableConverges(t *testing.T) {
 	if !parallel {
 		t.Fatal("未收到 parallel=true 的 round_start 事件")
 	}
-	if agreeCount != 3 {
-		t.Errorf("AGREE verdict 事件 %d 条，期望 3", agreeCount)
+	if agreeCount != 2 {
+		t.Errorf("AGREE verdict 事件 %d 条，期望 2（主席当轮不表态）", agreeCount)
 	}
 	if !converge {
 		t.Fatal("未收到 converged=true 的 convergence 事件")
@@ -293,19 +312,20 @@ func TestRoundtableNoConvergence(t *testing.T) {
 				say("方案乙。\n\n```aiteamwork-verdict\n" +
 					"{\"positions\":[\"方案乙\"],\"new_issues\":[]}\n```\n")
 			}
-		case n == 2: // Round 1：a 坚持 I1 open（提出方坚持不惩罚），b DISAGREE 提新异议
-			if body.Model == "model-a-x" {
+		case n == 2: // Round 1：主席 = model-a（只裁决，坚持 I1 open 不关单）；b/c DISAGREE
+			switch body.Model {
+			case "model-a-x":
 				say("成本问题未解。\n\n```aiteamwork-verdict\n" +
-					"{\"verdict\":\"DISAGREE\",\"steelman\":[{\"target\":\"model-b-x\",\"summary\":\"方案乙\"}]," +
-					"\"objections\":[{\"id\":\"I1\",\"status\":\"open\",\"reason\":\"预算封顶不合理\"}],\"new_issues\":[]}\n```\n")
-			} else if body.Model == "model-b-x" {
+					"{\"chair_ruling\":\"未采纳\",\"positions\":[\"分歧未解，暂不采纳\"],\"references\":[\"I1\"]," +
+					"\"changes\":[\"I1 仍未决：预算封顶不合理\"],\"objections\":[{\"id\":\"I1\",\"status\":\"open\",\"reason\":\"预算封顶不合理\"}]}\n```\n")
+			case "model-b-x":
 				say("方案乙更省。\n\n```aiteamwork-verdict\n" +
-					"{\"verdict\":\"DISAGREE\",\"steelman\":[{\"target\":\"model-a-x\",\"summary\":\"方案甲\"}]," +
-					"\"objections\":[{\"id\":\"I1\",\"status\":\"open\",\"reason\":\"旁证：方案乙成本更低\"}],\"new_issues\":[]}\n```\n")
-			} else {
+					"{\"verdict\":\"DISAGREE\",\"position\":\"方案乙更省\",\"steelman\":[{\"target\":\"model-a-x\",\"summary\":\"方案甲\"}," +
+					"{\"target\":\"model-c-x\",\"summary\":\"无法判断\"}],\"objections\":[{\"id\":\"I1\",\"status\":\"open\",\"reason\":\"旁证：方案乙成本更低\"}],\"new_issues\":[]}\n```\n")
+			default:
 				say("无法判断。\n\n```aiteamwork-verdict\n" +
-					"{\"verdict\":\"DISAGREE\",\"steelman\":[{\"target\":\"model-a-x\",\"summary\":\"方案甲\"}," +
-					"{\"target\":\"model-b-x\",\"summary\":\"方案乙\"}],\"objections\":[],\"new_issues\":[]}\n```\n")
+					"{\"verdict\":\"DISAGREE\",\"position\":\"无法判断成本\",\"steelman\":[{\"target\":\"model-a-x\",\"summary\":\"方案甲\"}," +
+					"{\"target\":\"model-b-x\",\"summary\":\"方案乙\"}],\"objections\":[{\"id\":\"I1\",\"status\":\"open\",\"reason\":\"成本数据不足\"}],\"new_issues\":[]}\n```\n")
 			}
 		default: // 结论轮：如实总结未收敛
 			say("结论：未能完全达成一致。方案甲与方案乙在成本上仍有分歧（I1 未解决）。\n")

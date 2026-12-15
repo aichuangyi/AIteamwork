@@ -144,7 +144,9 @@ func TestAGREEInvalidWhenCoverageMissing(t *testing.T) {
 	if ok {
 		t.Fatal("缺 model-3 覆盖的 AGREE 必须判无效")
 	}
-	if !strings.Contains(notes[0], "未被 steelman 覆盖") {
+	// 注记顺序变了：position 缺失的 note 排在最前，所以断言按"整串包含"判
+	if joined := strings.Join(notes, " | "); !strings.Contains(joined, "未被 steelman 覆盖") ||
+		!strings.Contains(joined, "缺少 position 字段") {
 		t.Fatalf("notes = %v", notes)
 	}
 }
@@ -191,7 +193,8 @@ func TestDISAGREEInvalidWhenObjectionsEmpty(t *testing.T) {
 	if ok {
 		t.Fatal("空 objections 的 DISAGREE 必须判无效（空泛否定）")
 	}
-	if !strings.Contains(notes[0], "objections 为空") {
+	if joined := strings.Join(notes, " | "); !strings.Contains(joined, "objections 为空") ||
+		!strings.Contains(joined, "缺少 position 字段") {
 		t.Fatalf("notes = %v", notes)
 	}
 }

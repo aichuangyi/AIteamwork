@@ -2,6 +2,21 @@
 
 
 
+## [0.10.0] - 讨论模式双轨
+
+### Added
+- 定额四块喂料（与轮数无关）：问题全文 + 引擎机械生成的「上轮结论」一行（投票成员 X/Y、在场 N、主席不投票、未决 id 全部写全）+ 未决台账每条 1 行（旁证 ≤80 字，parked 条目点名**最反对者**表态）+ 各模型上轮一句话立场（≤100 字）；`ContextStrategy=full` 保留为旧「全历史」可选回退档
+- `position` 字段（Round k≥1 围栏必带，1–2 句 ≤100 字）：缺失只记 note 不判失败、超长截断并标截断，行为喂料第 ④ 块唯一数据源，随每轮落进 `meta.positions`
+- 主席轮换（写死 `chair = models[(round-1) mod N]`，Round 1 恒 model-1，缺席顺延下一位在场模型）：主席当轮不参与立场表态，只产出本轮结论 + 裁决（`chair_ruling` 采纳/未采纳 + `references` + `changes`），`meta.chairByRound` 逐轮可查
+- `drift` 机械检测（纯集合运算）：上轮仍 open 的议题，本轮主席结论既未在 `references` 引用也没进 `changes` 变化清单 → 标 drift，事件 + meta 双披露
+- 收敛口径重建：`len(present)<=2` 全员档（主席也投票、不轮换，`need=len(present)`）/ `len(present)>=3` 主席不投票档（`need=strictMajority(len(present)-1)`，N=4→2/3、N=5→3/4、N=6→3/5，**N≥5 非单调已知并写死**）；`Total` 恒 `len(present)`
+- Label 拆两行：投票成员行（`非主席全票 2/2（在场 3，主席不投票）` / `多数共识 2/3（…）`）+ 主席裁决行（`chair: 采纳 / 未采纳`）；`collectMinority` 显式排除主席（旧实现每轮必产一条「主席解析失败」的假少数派）
+- 测试：新增 `roundtable_m8_test.go`（定额喂料四块 + position 校验 + drift + 主席轮换/顺延 + 主席失效跨轮恢复集成用例）；`ledger_test.go` 按 §8 对照表迁移旧用例并补 N=5/N=6、N≤2、主席失效断言
+
+### Fixed
+- 主席失效（解析失败/校验失败/缺席）→ 该轮**不判收敛**并记 `chair_invalid`（主席是收敛的必要条件，没有裁决的「全体共识」就是橡皮图章），失效后继续下一轮而非整场失败
+- 主席轮换带来的「提出者没机会关单」死锁：主席的裁决块同样走 owner 规则，可关闭自己提出的议题
+
 ## [0.9.0] - 快速模式四段式
 
 ### Added

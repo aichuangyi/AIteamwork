@@ -287,7 +287,7 @@ func TestRoundtableAbsentKeepsDenominatorAndDiscloses(t *testing.T) {
 func TestApplyAbsentMinority(t *testing.T) {
 	res := &ConvergenceResult{Converged: true, Label: "majority(3/4)", AGREE: 3, Total: 4,
 		Minority: []MinorityOpinion{{Speaker: "model-2", Verdict: "DISAGREE", Reason: "cost underestimated"}}}
-	applyAbsentMinority(res, map[string]string{"model-2": "HTTP 500", "model-4": "timeout"})
+	applyAbsentMinority(res, map[string]string{"model-2": "HTTP 500", "model-4": "timeout"}, "")
 	if len(res.Minority) != 2 {
 		t.Fatalf("want 2 entries (rewrite + append), got %d: %+v", len(res.Minority), res.Minority)
 	}
@@ -300,9 +300,9 @@ func TestApplyAbsentMinority(t *testing.T) {
 	if res.AGREE != 3 || res.Total != 4 {
 		t.Fatalf("absence must not change denominator: %d/%d", res.AGREE, res.Total)
 	}
-	applyAbsentMinority(nil, map[string]string{"x": "y"})
+	applyAbsentMinority(nil, map[string]string{"x": "y"}, "")
 	empty := &ConvergenceResult{}
-	applyAbsentMinority(empty, nil)
+	applyAbsentMinority(empty, nil, "")
 	if len(empty.Minority) != 0 {
 		t.Fatal("no absence -> no minority entry")
 	}

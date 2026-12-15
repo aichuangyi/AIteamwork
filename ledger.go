@@ -26,10 +26,11 @@ type Issue struct {
 	ID        string   `json:"id"`
 	Claim     string   `json:"claim"`
 	RaisedBy  string   `json:"raisedBy"`
-	Round     int      `json:"round"`     // 提出的 debateRound
-	Status    string   `json:"status"`    // open|addressed|resolved|parked|merged
-	Evidence  []string `json:"evidence"`  // 旁证（其他模型认为已被回应）
-	LastRound int      `json:"lastRound"` // raisedBy 最后一次提及的 debateRound
+	Round     int      `json:"round"`             // 提出的 debateRound
+	Status    string   `json:"status"`            // open|addressed|resolved|parked|merged
+	Evidence  []string `json:"evidence"`          // 旁证（其他模型认为已被回应，每条 ≤80 字）
+	Opposer   string   `json:"opposer,omitempty"` // 最反对者：非 owner 里最后一位对该议题表态者（parked 前点名它，不是 owner）
+	LastRound int      `json:"lastRound"`         // raisedBy 最后一次提及的 debateRound
 }
 
 // Ledger 台账整体（§4.1 结构）。
@@ -134,8 +135,10 @@ func applyVerdictToLedger(l *Ledger, v *Verdict, speaker string, round int) *Led
 				// 坚持 open：状态保持 open（惩罚的是"失联"，不是"坚持"）
 			}
 		} else {
-			// 其他模型：只记旁证，不改 status
-			ev := strings.TrimSpace(ob.Reason)
+			// 其他模型：只记旁证，不改 status；同时记「最反对者」（parked 前点名它，
+			// 而不是点名 owner——owner 往往就是提出者，等于让他自己给自己判死刑）。
+			is.Opposer = speaker
+			ev := truncateRunes(strings.TrimSpace(ob.Reason), evidenceMaxRunes)
 			if ev != "" {
 				found := false
 				for _, e := range is.Evidence {
@@ -206,57 +209,113 @@ type MinorityOpinion struct {
 
 // ConvergenceResult 收敛判定结果（§3.3）。
 type ConvergenceResult struct {
-	Converged bool              // open=0 且达成共识
-	Label     string            // 全体共识（N/N）/ 多数共识（k/N，m 位保留意见）
-	AGREE     int               // 有效 AGREE 数
-	Total     int               // 在场模型数
-	Minority  []MinorityOpinion // 少数派明细（多数共识时必须逐条披露，不接受"仅 label"）
+	Converged    bool              // open=0 且投票成员达阈值且主席给出有效裁决
+	Label        string            // 两行：投票成员行 + 主席裁决行
+	AGREE        int               // 有效 AGREE 数（只数投票成员）
+	Voting       int               // 投票成员数（N≥3 = 在场-1；N≤2 = 在场）
+	Total        int               // 在场模型数（恒 len(present)，不因主席轮换/缺席而减一）
+	Chair        string            // 本轮轮值主席
+	ChairRuling  string            // 主席裁决：采纳 | 未采纳（N≤2 全员档为空，主席本身是投票成员）
+	ChairInvalid bool              // 主席失效（解析/校验失败）→ 该轮不判收敛
+	Minority     []MinorityOpinion // 少数派明细（显式排除主席）
 }
 
-// checkConvergence 收敛判定：open=0 且——
-// N=2–3 全员 AGREE；N≥4 严格多数（⌊N/2⌋+1）。
+// checkConvergence 收敛判定（§3.3 v1.3 主席口径）：open=0 且——
+//   - len(present) <= 2：全员档，**主席也投票、不轮换**，need = len(present)；
+//   - len(present) >= 3：主席不投票档，need = strictMajority(len(present)-1)
+//     （N=4→2/3、N=5→3/4、N=6→3/5；**N≥5 非单调已知并写死**，不作为 bug 修）；
+//   - N≥3 时主席失效（解析/校验失败）= 该轮没有裁决 → 不判收敛（chair_invalid）。
+//
 // present：在场模型（分母口径：解析失败/校验失败/DISAGREE 都计入分母，只是不计 AGREE，
-// 杜绝"弃权即通过"）；verdicts：speaker→表态；invalid：表态校验失败的 speaker。
-func checkConvergence(l *Ledger, present []string, verdicts map[string]*Verdict, invalid map[string]bool) ConvergenceResult {
+// 杜绝"弃权即通过"）；chair：本轮主席（N≥3 时必填非空）；verdicts：speaker→表态；
+// invalid：表态解析/校验失败的 speaker。
+func checkConvergence(l *Ledger, present []string, verdicts map[string]*Verdict, invalid map[string]bool, chair string) ConvergenceResult {
 	n := len(present)
-	agree := 0
-	for _, speaker := range present {
-		if invalid[speaker] {
-			continue // 校验失败的 AGREE 降级为 DISAGREE：计入分母，不计 AGREE
-		}
-		if v, ok := verdicts[speaker]; ok && strings.EqualFold(strings.TrimSpace(v.Verdict), "AGREE") {
-			agree++
-		}
-	}
-	res := ConvergenceResult{AGREE: agree, Total: n}
+	res := ConvergenceResult{Total: n, Voting: n, Chair: chair}
 	if n == 0 {
 		return res // 无在场模型：分母为 0 绝不判收敛（否则会打出「全体共识（0/0）」）
 	}
+	validAgree := func(speaker string) bool {
+		if invalid[speaker] {
+			return false
+		}
+		v, ok := verdicts[speaker]
+		return ok && strings.EqualFold(strings.TrimSpace(v.Verdict), "AGREE")
+	}
+	if n <= 2 {
+		// 全员档：主席也投票（不轮换），2 人配置里不存在被禁言的一方。
+		for _, s := range present {
+			if validAgree(s) {
+				res.AGREE++
+			}
+		}
+		if l.openCount() > 0 || res.AGREE < n {
+			return res
+		}
+		res.Converged = true
+		res.Label = fmt.Sprintf("全员投票 %d/%d（N≤2，主席也投票）", res.AGREE, n)
+		return res
+	}
+	// 主席不投票档：主席当轮不参与立场表态（否则就是自我裁决）。
+	res.Voting = n - 1
+	for _, s := range present {
+		if s != chair && validAgree(s) {
+			res.AGREE++
+		}
+	}
+	if chair == "" || invalid[chair] || verdicts[chair] == nil {
+		// 主席失效：该轮不判收敛（主席是收敛的必要条件），
+		// 没有裁决的「全体共识」就是橡皮图章；引擎记 chair_invalid 后继续下一轮。
+		res.ChairInvalid = true
+		return res
+	}
 	if l.openCount() > 0 {
-		return res // open 未清零：不收敛
+		return res
 	}
-	need := n
-	if n >= 4 {
-		need = strictMajority(n)
-	}
-	if agree < need {
+	if res.AGREE < strictMajority(res.Voting) {
 		return res
 	}
 	res.Converged = true
-	if agree == n {
-		res.Label = fmt.Sprintf("全体共识（%d/%d）", n, n)
-	} else {
-		res.Label = fmt.Sprintf("多数共识（%d/%d，%d 位保留意见）", agree, n, n-agree)
-		res.Minority = collectMinority(present, verdicts, invalid)
+	res.ChairRuling = chairRulingOf(verdicts[chair])
+	strength := "非主席全票"
+	if res.AGREE < res.Voting {
+		strength = "多数共识"
+		res.Minority = collectMinority(present, verdicts, invalid, chair)
 	}
+	// Label 必须拆两行：投票成员行 + 主席裁决行（把主席算成"保留意见"是硬错误）。
+	res.Label = fmt.Sprintf("%s %d/%d（在场 %d，主席不投票）\nchair: %s",
+		strength, res.AGREE, res.Voting, n, res.ChairRuling)
 	return res
+}
+
+// chairRulingOf 从主席表态块取裁决：优先 chair_ruling，兼容写在 verdict 字段
+// （AGREE=采纳 / DISAGREE=未采纳）。
+func chairRulingOf(v *Verdict) string {
+	if v == nil {
+		return ""
+	}
+	if r := strings.TrimSpace(v.ChairRuling); r != "" {
+		return r
+	}
+	switch strings.ToUpper(strings.TrimSpace(v.Verdict)) {
+	case "AGREE":
+		return chairRulingAdopt
+	case "DISAGREE":
+		return chairRulingReject
+	}
+	return ""
 }
 
 // collectMinority 汇总未投 AGREE 的模型：DISAGREE 取其核心异议，
 // 解析/校验失败标注原因（视同 DISAGREE，与分母口径一致）。
-func collectMinority(present []string, verdicts map[string]*Verdict, invalid map[string]bool) []MinorityOpinion {
+// chair 非空时显式排除主席（§3.3 必修 bug：主席按设计不表态，
+// 不排除就会**每轮**冒出一条"主席解析失败"的假少数派）。
+func collectMinority(present []string, verdicts map[string]*Verdict, invalid map[string]bool, chair string) []MinorityOpinion {
 	out := make([]MinorityOpinion, 0, len(present))
 	for _, speaker := range present {
+		if chair != "" && speaker == chair {
+			continue // 主席裁决走 Label 第二行，不进少数派清单
+		}
 		v, has := verdicts[speaker]
 		if has && !invalid[speaker] && strings.EqualFold(strings.TrimSpace(v.Verdict), "AGREE") {
 			continue // 有效 AGREE 不进少数派

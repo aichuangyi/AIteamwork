@@ -280,7 +280,7 @@
 - [x] `pack.bat` 出包（HEAD 干净 `fcaee0d`）：`AIteamwork-v0.9.0.zip` **3,167,137 B**，条目 4 个：`aiteamwork.exe`（7,835,136 B）/ `aiteamwork.exe.sha256` / `CHANGELOG.md` / `README.md`；zip SHA256 `D06147FDD6A9C872B5CC3252C9D3D0175B8A1E32B72B6207287C157B1AEE0F58`。
 - [x] GitHub Release `v0.9.0` 已发布（自主完成，同 v0.7.0/v0.8.0 流程）：Release id `483212540`（正式版、非草稿、非预发布），附件 `AIteamwork-v0.9.0.zip`（asset id `885094630`、3,167,137 B、state=uploaded、digest `sha256:d06147fd…` 与本地一致）。**上传踩坑记录**：PowerShell `Invoke-RestMethod` byte[] 体与 curl `-F` multipart 均被 GitHub uploads 端点原样存储（multipart 整体入资产）→ 改裸文件体 + `Content-Type: application/zip` + `--data-binary` 一次成功；CDN 会缓存已删除坏资产的下载 URL，验证须带随机 query 破缓存。
 - [x] 发布后验证：公开 API `releases/latest` 返回 `tag=v0.9.0`；缓存破坏下载 size=3,167,137、SHA256 与本地一致；发布后真实回归（起 `aiteamwork.exe` pid 随机端口）→ `GET /api/update/check` 200，`current=0.9.0`、`latest=0.9.0`、`assetName=AIteamwork-v0.9.0.zip`、`assetSize=3167137`、`assetUrl` 已解析、`hasNew=false` → `POST /api/quit` 干净退出（code=0）。
-- [ ] M8（v0.10.0 讨论双轨）待搭子/用户放行后开工，先文档后码。
+- [x] M8（v0.10.0 讨论双轨）**已实现并自测通过**（搭子 v1.3.3 放行动码，交付证据见文末「M8 实现 — pi」节）。
 
 ### M8 设计 diff — pi（v0.10.0 讨论双轨，待搭子复核 §3.2/§3.3/§4 口径后再动码）
 
@@ -362,3 +362,14 @@
 - [x] **稳定性门禁入出包条件**（`6146aad` + `7aa9158`）：`build.bat` 全量测试连跑 5 次全绿门（`for /l` 循环 + GREEN 计数）+ `pack.bat` 注释写明出包前置四条件（语法门/稳定性门禁/版本自检/vcs 溯源）；门禁实测 5/5 绿后出包。
 - [x] **M8 设计 diff**（`3dd5acc`）：见上节六部分，已呈搭子复核 §3.2/§3.3/§4 口径（position 落盘、台账定额喂料、collectMinority 排除主席、Label 拆行、分母口径），**复核通过前不动码**。
 - [ ] **M8 设计 diff v1.3.3 修订**（本文件 §8 末条：对照表补场景三 2/3、场景二数值修正、主席下标写死 `models[(round-1) mod N]`、主席失效不判收敛）：已呈搭子复核，**口径确认前不动码**。
+
+### M8 实现 — pi（v0.10.0 讨论双轨，按 v1.3.3 定稿口径动码）
+
+- [x] **position 落盘**（verdict.go）：`Verdict` 增 `Position`（1–2 句 ≤100 字）+ 主席块三字段 `chair_ruling/references/changes`；`parseVerdictBlock` 放行判定不动；`checkPosition` 两条 note（缺失「喂料将退化为正文首句」/ 超长截断「上限 100 字」）只记不判失败；`positionOrFallback`/`roundZeroPosition` 缺字段时退化正文首句并标「（退化为首句）」。
+- [x] **定额四块喂料**（roundtable.go `buildRoundtableDigest`）：① Q 全文；② `roundSummaryLine` 引擎机械生成（`上轮：非主席全票 2/2（在场 3，主席不投票）；chair: 采纳；未决：I2、I5` / 未收敛 `上轮未收敛（X/Y）…` / 首轮 `上轮：第 0 轮盲答（无表态）…`）；③ `renderDigestIssues`（每条 1 行 + 旁证 ≤80 字 + parked 点名**最反对者** `Issue.Opposer`）；④ `renderDigestPositions`（speaker→position ≤100 字）。`normalizeContextStrategy`：默认 `digest`，显式 `full` 走旧 `buildRoundtableContext`（旧逻辑保留不删）；config 默认值改 `digest`。
+- [x] **收敛口径**（ledger.go `checkConvergence` 增 `chair` 参数）：`len(present)<=2` 全员档（主席也投票、不轮换、`need=len(present)`，Label `全员投票 N/N（N≤2，主席也投票）`）；`len(present)>=3` 主席不投票档（`need=strictMajority(len(present)-1)`）；`Total` 恒 `len(present)`；新字段 `Voting/Chair/ChairRuling/ChairInvalid`；`collectMinority` 增 `chair` 参数并**显式排除主席**；Label 两行（`非主席全票 2/2（在场 3，主席不投票）` / `多数共识 2/3（…）` + `chair: 采纳|未采纳`）。
+- [x] **主席轮换**（roundtable.go `chairForRound`）：写死 `models[(round-1) mod N]`（Round 1 恒 model-1），N≤2 不轮换；缺席顺延下一位在场模型；每轮由 `runChairRound` 单独产出结论 + 裁决（当轮不参与立场表态），`chair_ruling` 非法/解析失败/缺席 → `chair_invalid`（`invalid[chair]=true` → `ChairInvalid` → 该轮不判收敛），继续下一轮；`meta.chairByRound = [{round, chair, ok, ruling}]`；主席裁决块同走 owner 规则（可关自己提出的议题，避免轮换死锁）。
+- [x] **drift 机械检测**（verdict.go `detectDrift`）：本轮开始前 `prevOpen` → 主席块 `references`/`changes` 未提及 → 标 drift；`hub` 发 `drift` 事件 + `meta.drift=[{round, issues}]`。
+- [x] **测试迁移（按 §8 对照表）**：`ledger_test.go` 全量改写（场景一 非主席失败 1/2 不收敛 + 主席失效变体、场景二 0/2 不收敛、场景三 N=4 → 2/3 收敛、N=5 3/4 与 2/4、N=6 3/5 与 2/5、N≤2 主席投票 2/2、主席未采纳仍收敛、少数派排除主席）；`roundtable_test.go` 假上游改「主席裁决 + 两位投票成员 AGREE + 主席关自己的议题」（请求数仍 7：3 盲答 + 2 投票 + 1 主席 + 1 结论）；新增 `roundtable_m8_test.go`（定额四块 + position + drift + 轮换/顺延 + 主席失效跨轮恢复集成：10 次请求 10 条黑板锚点）。三条核心防线等价保留：①解析失败/缺席不判「全体共识」②非主席全 AGREE 才收敛③未收敛少数派/缺席照披露。
+- [x] **验证**：`gofmt -l` 干净、`go vet ./...` exit 0、`node --check ui/app.js` exit 0、全量 `go test ./...` 连跑 5 次全绿（顶层 Test 80 → **88 个**）。
+- [x] **剩余未做（诚实披露，供搭子定档）**：v1.3 §4.1 的 `evidence` 强制非空/「无旁证（纯判断）」显式值、owner 缺席转移链、reopen 三条终止（≤2 次 / 须附新证据 / 链深 ≤2 超限标 `contested`）——这三项属 §787 M8 清单但不在已复核的六部分设计 diff 内，本次未实现，避免未评审口径直接落码。
