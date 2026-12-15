@@ -297,19 +297,19 @@
 - **现状**：`buildRoundtableContext`（roundtable.go:281）喂「各模型此前轮次最新发言全文 + open 台账 + parked 披露」——轮数越多越臃肿，且正文首句常是标题噪音。
 - **改法**（Round k≥1 单次喂料定额四块）：
   1. Q（问题全文）；
-  2. 上轮结论 ≤300 字（上轮 synthesis 结论段机械截取，无结论则「上轮无综合结论」）；
-  3. 未决台账每条 1 行（`- I2（model-b 提出，第 2 轮）：claim`）+ 旁证每条 ≤80 字（`  - 旁证：…`，超长截断）；
+  2. 上轮结论一行（引擎按上一轮 ledger 状态**机械生成**，无模型正文参与）：`上轮：投票成员 2/2，在场 3（主席不投票）；未决 I2、I5`——分母口径写全（投票成员 X/Y + 在场 N + 主席不投票），回看不猜；首轮或上轮未收敛写 `上轮未收敛（X/N），未决：…`；
+  3. 未决台账每条 1 行（`- I2（model-b 提出，第 2 轮）：claim`）+ 旁证每条 ≤80 字（`  - 旁证：…`，超长截断）+ parked 条目一行「点名最反对者表态」（§3.2/§4.1 原文口径：owner 往往是提出者，最反对者才是想把议题压下去的人，点名提出者等于让他自己给自己判死刑）；
   4. 各模型上轮一句话立场 ≤100 字（`- model-a：position`，缺 position 退化为正文首句并标「（退化为首句）」）。
 - 「全历史 + 压缩」降为可选档（ContextStrategy=full 时走现有 buildRoundtableContext 逻辑，不删）。
 
 #### 3. 分母口径（§3.3 主席不投票）
 - **现状**：`checkConvergence`（ledger.go:238）`need := n; if n >= 4 { need = strictMajority(n) }`；`collectMinority`（ledger.go:257）不排除主席；Label 单行 `多数共识（3/4，1 位保留意见）`——**把主席算成保留意见（硬错误）**。
 - **改法**：
-  - 阈值：`need = strictMajority(len(present)-1)`（N=4→2/3 写死、N=5→3/4、N=6→3/5；**N≥5 非单调已知并写死**，不作为 bug 修）；
-  - `Total` 恒 `len(present)`（不变）；档位仍按 `len(present)`（N=2–3 全员档、N≥4 多数档）；
+  - 阈值（N≥3 主席不投票档）：`need = strictMajority(len(present)-1)`（N=4→2/3 写死、N=5→3/4、N=6→3/5；**N≥5 非单调已知并写死**，不作为 bug 修）；N≤2 全员档 `need = len(present)`（见下行档位）；
+  - `Total` 恒 `len(present)`（不变）；档位：`len(present) <= 2` 全员档（主席也投票，`need = len(present)`，不轮换）；`len(present) >= 3` 主席不投票档（`need = strictMajority(len(present)-1)`，N≥5 非单调已知并写死）；
   - `collectMinority` 增 `chair string` 参数，**排除主席**（主席裁决走 Label 第二行，不进少数派清单）；
   - Label 拆两行：投票成员行（`非主席全票 2/2` / `多数共识 2/3`）+ 主席裁决行（`chair: 采纳 / 未采纳`，chairRuling 进 ledger）。
-- **回归红线**：`chair == ""` 时完全走旧逻辑（旧测试零改动）；M3/M4 已签字的圆桌用例全部保留，只在 chair 非空时进新口径。
+- **回归口径（v1.3.2 更新）**：`chair` 必填非空（v1.3.1 已删空串双轨）；旧用例按 §8 对照表迁移为显式传 chair 的新断言，三条核心防线等价保留；M3/M4 已签字的圆桌语义（Round 0 盲答、缺席披露、弃权不通过）在新口径下逐条有等价断言。
 
 #### 4. 主席轮换（§3.2）
 - **现状**：无主席概念，synthesizer 人设 = 末位模型。
@@ -325,7 +325,7 @@
 
 #### 6. 明确不动
 - `checkConvergence`/`applyVerdictToLedger` 的**现有签名与旧行为**（chair 参数可选、空串退化），M3/M4 签字基础不回归；
-- Round 0 盲答语义、围栏唯一标识、open 只能 raisedBy 关闭、parked 反滥用（M3 已验）；
+- Round 0 盲答语义、围栏唯一标识、open 只能由 **owner** 关闭（默认 raisedBy，含缺席转移）、parked 反滥用（M3 已验）；
 - 导出 paste/full 双格式结构（只增chairRuling/position 披露，不重排）。
 
 #### 7. v1.3.1 修订（回应搭子四条 P1，2026-12-15）
@@ -334,10 +334,26 @@
 - **P1-3 N=2 边界**：v1「N=2–3 全员档（need=len(present)）」在主席当轮不表态下**不可达**（N=2 投票成员只剩 1 人，要 2/2 永远凑不齐，死锁）。修订：阈值统一 `need = strictMajority(len(present)-1)`，N≥2 全适用（N=2→1/1、N=3→2/2、N=4→2/3、N=5→3/4、N=6→3/5）；「全员档」重定义为**投票成员全员一致**（分母 = 投票成员数 len(present)-1），`Total` 仍恒 `len(present)` 仅作披露口径；N=2 不再死锁。
 - **P1-4 第 6 节与 owner 制冲突**：v1 §6「checkConvergence/applyVerdictToLedger 现有签名与旧行为不动」与 §3/§4 改签名直接自相矛盾；且 §2 喂料全文没提 owner，而 owner 制要求 parked 前点名 owner 表态。修订：§6 改为**语义红线**——Round 0 盲答、围栏唯一标识、open 只能 raisedBy 关闭、parked 反滥用、owner 制规则本身（谁关单/缺席转移/reopen 三条终止）不动；签名与喂料文本按 §3/§4/§7 演进；§2 喂料第 3 块补一行「owner 表态要求」（parked 条目点名 owner 上轮表态）。
 
+#### 8. v1.3.2 修订（搭子二轮复核，2026-12-15）
+- **P1-1 措辞定稿**：分母口径写全，落实在 §2 第 2 块——`上轮：投票成员 2/2，在场 3（主席不投票）；未决 I2、I5`（投票成员 X/Y + 在场 N + 主席不投票三要素齐全，回看不猜）；首轮或上轮未收敛写 `上轮未收敛（X/N），未决：…`。
+- **P1-2 旧用例 → 新断言对照表**（「旧测试零改动」红线放弃，三条核心防线等价迁移）：
+
+| 旧用例 | 旧断言 | 新口径等价断言 |
+|---|---|---|
+| `TestConvergenceDenominatorIncludesFailed` 场景一（ledger_test.go:201） | N=3 一家解析失败 → 2/3 不满足全员档，不收敛 | 投票成员 2/2、全员 AGREE → **收敛**，Label 为「投票成员 2/2，在场 3（主席不投票）」——不再出现「全体共识」字样，失败成员照常披露 |
+| 同上 场景二（:216） | 三家全失败 0/3 绝不收敛 | 投票成员 0、need=1 → 0<1 **不收敛**（弃权即通过防线保留） |
+| `TestConvergenceUnanimous`（:86）/ `TestConvergenceNotWhenDisagree`（:100） | N=3 全员 AGREE → 全体共识（3/3）；一人 DISAGREE → 不收敛 | N=3 主席 model-1 不表态、model-2/3 AGREE → 投票成员 2/2 收敛；**主席** DISAGREE → 仍收敛 + Label 第二行 `chair: 未采纳`（裁决披露）；**非主席** DISAGREE → 不收敛（保留） |
+| `TestMinorityDisclosure`（:259） | 多数共识披露少数派（DISAGREE + 解析失败各一） | collectMinority 排除主席：主席 DISAGREE **不再**进少数派清单（改走 `chair:` 行）；非主席 DISAGREE 与解析失败仍披露 |
+| `TestRoundtableAbsentKeepsDenominatorAndDiscloses` / `TestApplyAbsentMinority`（retry_absent_test.go） | 缺席计入分母、缺席进少数派披露 | 等价保留：缺席计入在场分母、缺席照常披露；主席缺席顺延下一位在场模型 |
+
+三条核心防线在新口径下均有等价断言：①解析失败/缺席不判「全体共识」（场景二不收敛 + Label 不再出现「全体共识」字样 + 失败/缺席披露）；②N=3 全员 AGREE 才收敛（主席 DISAGREE 不阻塞收敛但裁决披露，非主席 DISAGREE 阻塞）；③未收敛时少数派/缺席披露（排除主席后其余照披露）。**没有删掉任何一条防线**——只是「主席算少数派」这条旧断言按新口径迁移为「主席裁决走 Label 第二行」。
+- **P1-3 采纳方案 (a)**：`len(present) <= 2` 时**主席也投票、不轮换**，`need = len(present)`（N=2 → 2/2 全员档，与 M3 语义一致，不存在一人被禁言）；N≥3 才轮换主席（当轮不表态）、`need = strictMajority(len(present)-1)`。§3 第 309 行「N=2–3 全员档」改写为「N≤2 全员档（主席投票）/ N≥3 主席不投票档」；v1.3.1 的「N=2→1/1」作废。
+- **P1-4 三缺口补齐**：①§6 已改为「open 只能由 **owner** 关闭（默认 raisedBy）」（见 §6）；②喂料第 3 块点名口径改为**最反对者**（§2 已改；owner 制关单权不变，两者不混）；③**drift 检测归属 = M8（v0.10.0）**：v1.3 §3.2 已把它写进 M8 范围（变化清单 + 论断来源标注 + 集合运算检测，§787 验收含 drift 断言），纯集合运算可单测，不推到 0.11.0；实现随 M8 动码，验收断言随 §11 追加。
+
 ### 搭子反馈处理（2026-12-15，M7/v0.9.0 复核后）
 
 - [x] **M7/v0.9.0 签字通过**：搭子四项验收实测复核（API 调用计数 4、board.md 锚点 4、缺小节/6 条截断/`[bogus]` 标签三条注记、导出含「谁改了什么」+「未处置」）全部复现通过。
 - [x] **P3 格式瑕疵导出段**（`7aa9158`）：`renderRelayChanges` 增「格式瑕疵（未按机读格式作答，主席处置仅供参考）」段（模型 → note 列表，有 note 即渲染），`TestRelayMissingSectionAndUndisposed` 补导出断言；`go test ./...` 通过。
 - [x] **稳定性门禁入出包条件**（`6146aad` + `7aa9158`）：`build.bat` 全量测试连跑 5 次全绿门（`for /l` 循环 + GREEN 计数）+ `pack.bat` 注释写明出包前置四条件（语法门/稳定性门禁/版本自检/vcs 溯源）；门禁实测 5/5 绿后出包。
 - [x] **M8 设计 diff**（`3dd5acc`）：见上节六部分，已呈搭子复核 §3.2/§3.3/§4 口径（position 落盘、台账定额喂料、collectMinority 排除主席、Label 拆行、分母口径），**复核通过前不动码**。
-- [ ] **M8 设计 diff v1.3.1 修订**（本文件 §7，P1-1 上轮结论改机械生成 / P1-2 chair 必填删双轨 / P1-3 N=2 阈值统一 / P1-4 §6 改语义红线+喂料补 owner 表态）：已呈搭子复核，**口径确认前不动码**。
+- [ ] **M8 设计 diff v1.3.2 修订**（本文件 §8：P1-1 分母口径写全 / P1-2 旧用例→新断言对照表 / P1-3 采纳方案 (a) N≤2 主席投票 / P1-4 §6 owner 关单口径 + 点名最反对者 + drift 归属 M8）：已呈搭子复核，**口径确认前不动码**。
