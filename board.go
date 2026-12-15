@@ -245,11 +245,11 @@ func relayExportFromMeta(meta map[string]any) *RelayExport {
 	return rx
 }
 
-// renderRelayChanges 导出「谁改了什么」+「未处置」披露（§3.1 / §4.3）。
-// 快速模式没有台账，这两块就是它等价于圆桌「少数派 / parked」的披露义务：
-// 主席漏掉某条变更必须被看见，不能因为"格式未达标"就静默消失。
+// renderRelayChanges 导出「谁改了什么」+「未处置」+「格式瑕疵」披露（§3.1 / §4.3）。
+// 快速模式没有台账，这三块就是它等价于圆桌「少数派 / parked」的披露义务：
+// 主席漏掉某条变更、模型没按机读格式作答，都必须被第三方看见，不能静默消失。
 func renderRelayChanges(rx *RelayExport, names map[string]string) string {
-	if rx == nil || (len(rx.Changes) == 0 && len(rx.Undisposed) == 0) {
+	if rx == nil || (len(rx.Changes) == 0 && len(rx.Undisposed) == 0 && len(rx.FormatNotes) == 0) {
 		return ""
 	}
 	var b strings.Builder
@@ -284,6 +284,21 @@ func renderRelayChanges(rx *RelayExport, names map[string]string) string {
 				b.WriteString(fmt.Sprintf("- %s [%s] %s（%s 提出）\n", id, c.Tag, c.Target, displayName(c.By, names)))
 			} else {
 				b.WriteString("- " + id + "\n")
+			}
+		}
+		b.WriteString("\n")
+	}
+
+	if len(rx.FormatNotes) > 0 {
+		b.WriteString("## 格式瑕疵（未按机读格式作答，主席处置仅供参考）\n\n")
+		for _, n := range rx.FormatNotes {
+			speaker, _ := n["speaker"].(string)
+			notes, _ := n["notes"].([]any)
+			b.WriteString(fmt.Sprintf("- %s：\n", displayName(speaker, names)))
+			for _, item := range notes {
+				if s, ok := item.(string); ok {
+					b.WriteString(fmt.Sprintf("  - %s\n", s))
+				}
 			}
 		}
 		b.WriteString("\n")

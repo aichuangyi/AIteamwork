@@ -40,6 +40,21 @@ if defined RSRC if exist "assets\app.ico" (
     echo [WARN] rsrc or assets\app.ico missing, using the committed rsrc_windows_amd64.syso
 )
 
+REM Stability gate (搭子建议 2026-12): 全量测试连跑 5 次全绿才继续——
+REM 基于时间的断言（TimeoutSec 类）在并发/负载下偶发抖动，门禁说了算，不靠事后复跑。
+echo Stability gate: go test x5 ...
+set /a GREEN=0
+for /l %%i in (1,1,5) do (
+    go test -count=1 . >nul 2>&1
+    if not errorlevel 1 set /a GREEN+=1
+)
+if %GREEN% neq 5 (
+    echo [ERROR] stability gate failed: %GREEN%/5 green runs
+    pause
+    exit /b 1
+)
+echo [OK] stability gate passed: %GREEN%/5 green runs
+
 echo Building dist\aiteamwork.exe ...
 set GOOS=windows
 set GOARCH=amd64

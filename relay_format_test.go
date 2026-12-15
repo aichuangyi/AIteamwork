@@ -226,6 +226,14 @@ func TestRelayMissingSectionAndUndisposed(t *testing.T) {
 	if len(und) != 1 || fmt.Sprint(und[0]) != "B2" {
 		t.Fatalf("relayUndisposed 应为 [B2]，实际 %v", und)
 	}
+
+	// 导出披露格式瑕疵（搭子 P3）：第三方拿到导出件也能看到「未按机读格式作答」
+	if rx := relayExportFromMeta(readMeta(s.Dir)); rx != nil {
+		export := buildPasteExport("缺小节验收问题", nil, map[string]string{"model-2": "乙"}, rx)
+		if !strings.Contains(export, "## 格式瑕疵") || !strings.Contains(export, "缺少小节：我修正") {
+			t.Fatalf("导出应披露格式瑕疵段，实际：\n%s", export)
+		}
+	}
 }
 
 // TestRelayBogusTagFormatNote §11 验收④：注入 [bogus] 标签 →
