@@ -242,3 +242,13 @@
 - [x] 运行时核验（连真实 HTTP `http://127.0.0.1:7547/`，pid 22688）：服务出的 HTML 含 `mc-help` ×2、`data-i18n-title="quickDesc/discDesc"` ×2，无 `mc-meta/mc-desc/mc-main` 残留，`class="mode-card` 匹配 = 容器 + 2 label；CSS 含 `.mode-cards { display: flex`、`.mc-help {`、`max-width: 720px`，旧 `grid-template-columns: 1fr 1fr` 已消失；`selectMode`/`data-i18n-title` 在服务出的 app.js 中完好。**本轮浏览器 guest 不可用，未做像素级 DOM 测量**（布局以 CSS 规则与服务内容核验为准），待用户双击确认观感。
 - [x] 文档同步：`开发文档.md` §9 首页条目改写为紧凑单选 chip + 窗口 1120×740；`CHANGELOG.md` 0.8.0 Changed 增「界面紧凑化」一条。
 - [x] 提交 `c50ada2`（ui: compact window 1120x740 and compact radio mode picker with help tooltip，5 files）已推送 origin/main（`821ff28..c50ada2 main -> main`），HEAD 干净。
+### 模型配置三列表格证据 — pi（v0.8.0 后 UI 完善第三项）
+- [x] 用户指令：模型配置界面完全不好用，参考 FTR 式三列表格（名称 | 请求地址 | API Key 打码+显示/隐藏 | 测试/删除），删掉 Provider/人设/模型名列（人设由引擎按位置自动分配）。
+- [x] `ui/app.js`：`renderModels` 重写为 `<table class="model-table">`（表头 名称/请求地址/API Key/操作 + 每行 `buildModelRow`）；列1 名称 input；列2 请求地址 input + `.model-tag`（自动派生模型名）+ `.model-inline` model input（可覆盖）；列3 API Key password input + 👁/🙈 reveal 按钮 + 行内「保存」；列4「测试」（`POST /api/models/test`）/「删除」（3 个时禁用）。新增 `deriveModelFromURL`（deepseek→deepseek-chat、openrouter→openai/gpt-4o-mini、siliconflow→Qwen/Qwen2.5-72B-Instruct、moonshot/kimi→moonshot-v1-8k、groq→llama-3.3-70b-versatile，兜底 deepseek-chat）。删旧 `buildModelCard`/`buildKeyRow`/`attachListFetch`/`personaSelect`。
+- [x] `ui/style.css`：删 `.model-cards/.model-card/.mc-head/.mc-idx/.badge/.key-row` 与 `.mc-row/.mc-list`；新增 `.model-table` 全套（th 小号 muted 表头、td 下边框、`.cell-input` flex、`.url-cell/.key-cell` 自适应、表格内 input 紧凑 padding、`.model-inline` 108px 固定宽、`.model-tag` mono 截断、`.key-reveal`、`.cell-actions` 右对齐、`.ghost.danger` 红色删除）。
+- [x] `ui/index.html`：`#modelCards` 去 `class="model-cards"`；hint 改三列说明；注释同步。`ui/app.js` I18N 中英 `modelsHint` 同步改写。
+- [x] 验证：`node --check` exit=0、`go vet` exit=0、`go build` exit=0；CSS 括号配平 187/187；全量测试 **70 PASS / 0 FAIL**。
+- [x] 运行时核验（连真实 HTTP `http://127.0.0.1:8872/`）：服务出的 HTML 含 `id="modelCards"`、新 hint，无 `class="model-cards"`；CSS 含 `.model-table`/`.model-inline`/`.model-tag`/`.cell-actions`，无 `.model-card`/`.mc-head`/`.key-row` 残留；JS 含 `buildModelRow`/`deriveModelFromURL`，无 `buildModelCard`/`attachListFetch`；`POST /api/quit` 进程干净退出。
+- [x] `build.bat` 端到端：两份二进制均 carries version 0.8.0、`[OK] version self-check passed`、`[OK] vcs provenance check passed, revision=545db54…`（与 HEAD 一致）。
+- [x] 文档同步：`开发文档.md` §9 模型面板条目改写为三列表格口径。
+- [x] 提交 `545db54`（ui: rework model config as three-column table，4 files, 169+/174-）已推送 origin/main，HEAD 干净。
