@@ -18,6 +18,8 @@ if not defined VER set "VER=0.0.0"
 set "VER=%VER:"=%"
 
 REM Build first (build.bat includes version self-check + vcs provenance)
+REM 出包前置条件（缺一不可）：ui/app.js 语法门 + 全量测试连跑 5 次全绿（稳定性门禁）+
+REM 二进制版本自检 + vcs 溯源（HEAD 干净）。build.bat 任一环节失败即中止出包。
 echo Running build.bat ...
 call build.bat < NUL
 if errorlevel 1 (
