@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // P2-1：空会话列表必须序列化为 [] 而不是 null（前端 .map 依赖数组）。
@@ -230,5 +231,34 @@ func TestExportPasteIncludesDisclosure(t *testing.T) {
 	// 落盘文件与返回一致
 	if onDisk, err := os.ReadFile(filepath.Join(sessionDir, "export-paste.md")); err != nil || !strings.Contains(string(onDisk), "成本被低估") {
 		t.Fatalf("export-paste.md 未写披露内容: %v", err)
+	}
+}
+
+// 回归（模型面板「保存」流程）：GET /api/config 曾泄漏 keysMu 读锁
+// （RLock 未配对 RUnlock），导致随后的 POST /api/keys 写锁永久阻塞，
+// 浏览器里点「保存」后 Key 永远写不进去。GET 之后再 POST 必须都能完成。
+func TestConfigGetThenKeysPostNoDeadlock(t *testing.T) {
+	setKeysPathForTest(t.TempDir())
+	mux := newMux(8237)
+
+	getReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8237/api/config", nil)
+	getW := httptest.NewRecorder()
+	mux.ServeHTTP(getW, getReq)
+	if getW.Code == 0 {
+		t.Fatal("GET /api/config 未命中处理器")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		postReq := httptest.NewRequest(http.MethodPost, "/api/keys",
+			strings.NewReader(`{"keyRef":"model-1","key":"sk-regression"}`))
+		postW := httptest.NewRecorder()
+		mux.ServeHTTP(postW, postReq)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("POST /api/keys 在 GET /api/config 之后永久阻塞（keysMu 读锁泄漏）")
 	}
 }

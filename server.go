@@ -92,7 +92,6 @@ func newMux(port int) *http.ServeMux {
 			DataDir   string      `json:"dataDir"`             // 绿色版根目录（exe 同级），「设置」面板展示用
 			KeysError string      `json:"keysError,omitempty"` // DPAPI 解密失败（换用户/换机器）→ UI 提示重填
 		}{cfg.Version, cfg.Settings, cfg.Models, []bool{}, filepath.Dir(configPath()), keysErrStr}
-		keysMu.RLock()
 		for _, m := range cfg.Models {
 			_, ok := keysData[m.KeyRef]
 			out.HasKeys = append(out.HasKeys, ok)

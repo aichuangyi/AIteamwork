@@ -1,6 +1,13 @@
 # Changelog
 
 
+
+## [Unreleased]
+
+### Fixed
+- 模型配置面板布局修复：表格行内改用真 `<td>`（此前误用 `<div>` 致列布局失效、四列挤成一列、右侧大片空白）；表格套卡片成整体，`table-layout: fixed` + colgroup 固定列宽（17%/41%/27%/15%），抽屉内不压缩、溢出交给滚动
+- 「保存 Key」无响应修复：`GET /api/config` 处理器泄漏 `keysMu` 读锁（RLock 未配对 RUnlock），致随后 `POST /api/keys` 写锁永久阻塞；Key 保存改为底部「保存」按钮统一收集各行输入后批量写入（留空不修改）
+- 回归测试：GET /api/config 之后再 POST /api/keys 必须都在 3s 内完成
 ## [0.8.0] - 自动更新
 
 ### Added

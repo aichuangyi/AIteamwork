@@ -98,7 +98,7 @@ const I18N = {
     emptyTitle: "提出一个问题，多个模型轮流讨论直到共识",
     emptyHint: "先在「模型」面板填好至少 3 个模型的 API Key，然后在此提问",
     modelsTitle: "模型",
-    modelsHint: "三列表格：名称 / 请求地址 / API Key。模型名按请求地址自动派生、可手动覆盖；至少 3 个、最多 6 个，按顺序发言。",
+    modelsHint: "三列表格：名称 / 请求地址 / API Key。模型名按请求地址自动派生；至少 3 个、最多 6 个，按顺序发言。",
     addModel: "＋ 添加模型", saveModels: "保存模型",
     settingsTitle: "设置",
     secAppearance: "外观与语言", secDiscussion: "讨论", secData: "数据与关于",
@@ -138,7 +138,7 @@ const I18N = {
     emptyTitle: "Ask a question — the models debate until they agree",
     emptyHint: "Fill API keys for at least 3 models in the Models panel, then ask here",
     modelsTitle: "Models",
-    modelsHint: "Three-column table: Name / Base URL / API key. Model name is auto-derived from the URL and editable; 3–6 models, speaking in order.",
+    modelsHint: "Three-column table: Name / Base URL / API key. Model name is auto-derived from the URL; 3–6 models, speaking in order.",
     addModel: "+ Add model", saveModels: "Save models",
     settingsTitle: "Settings",
     secAppearance: "Appearance & language", secDiscussion: "Discussion", secData: "Data & about",
@@ -298,11 +298,8 @@ function loadConfig() {
   });
 }
 
-/* ---------- 「模型」面板：只管模型基础信息（名称 / 请求地址 / API Key / 清单） ---------- */
+/* ---------- 「模型」面板：三列表格（名称 / 请求地址 / API Key / 操作）；人设由引擎按位置自动分配 ---------- */
 
-const PERSONAS = { proposer: "提案者", reviewer: "审查者", synthesizer: "综合者", member: "成员" };
-const PERSONA_EN = { proposer: "Proposer", reviewer: "Reviewer", synthesizer: "Synthesizer", member: "Member" };
-const PROVIDERS = ["openai", "anthropic", "gemini"];
 
 // 依据请求地址 host 派生模型名（用户没手填时兜底，适配器必须 model 字段）
 function deriveModelFromURL(baseUrl) {
@@ -322,16 +319,23 @@ function renderModels() {
   const box = $("modelCards");
   box.innerHTML = "";
   const hasKeys = cfg.hasKeys || [];
+  state.modelKeyInputs = [];
 
-  // 表头
+  // 表格：colgroup 固定列宽（名称 / 请求地址 / API Key / 操作），套卡片成整体
   const tbl = document.createElement("table");
   tbl.className = "model-table";
+  const colgroup = document.createElement("colgroup");
+  ["17%", "41%", "27%", "15%"].forEach((w) => {
+    const col = document.createElement("col");
+    col.style.width = w;
+    colgroup.appendChild(col);
+  });
+  tbl.appendChild(colgroup);
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  ["名称", "请求地址", "API Key", "操作"].forEach((t, i) => {
+  ["名称", "请求地址", "API Key", "操作"].forEach((t) => {
     const th = document.createElement("th");
     th.textContent = t;
-    th.style.flexGrow = i === 3 ? "0" : "1";
     headRow.appendChild(th);
   });
   thead.appendChild(headRow);
@@ -340,7 +344,11 @@ function renderModels() {
     tbody.appendChild(buildModelRow(m, idx, hasKeys[idx] === true));
   });
   tbl.append(thead, tbody);
-  box.appendChild(tbl);
+
+  const card = document.createElement("div");
+  card.className = "model-card";
+  card.appendChild(tbl);
+  box.appendChild(card);
 
   $("btnAddModel").disabled = cfg_modelCount() >= MAX_MODELS;
   $("modelSavedHint").textContent = "";
@@ -352,39 +360,25 @@ function buildModelRow(m, idx, hasKey) {
   // 列 1：名称
   const nameInput = textInput(m.name || "", (v) => { m.name = v; });
   nameInput.placeholder = L("模型名称", "Model name");
-  const nameWrap = document.createElement("div");
-  nameWrap.className = "cell-input";
-  nameWrap.appendChild(nameInput);
-  tr.appendChild(nameWrap);
+  const tdName = document.createElement("td");
+  tdName.className = "c-name";
+  tdName.appendChild(nameInput);
+  tr.appendChild(tdName);
 
-  // 列 2：请求地址 + 自动派生的模型名（小号可改）
+  // 列 2：请求地址（模型名按地址自动派生，适配器必填 model 字段）
   const urlInput = textInput(m.baseUrl || "", (v) => {
     m.baseUrl = v;
-    if (!m.model) { m.model = deriveModelFromURL(v); modelInput.value = m.model; }
-    updModelTag();
+    m.model = deriveModelFromURL(v);
   });
   urlInput.placeholder = "https://api.example.com/v1";
   urlInput.className = "mono-url";
-  const urlWrap = document.createElement("div");
-  urlWrap.className = "cell-input url-cell";
-  const modelInput = textInput(m.model || deriveModelFromURL(m.baseUrl), (v) => {
-    m.model = v;
-    updModelTag();
-  });
-  modelInput.placeholder = "model";
-  modelInput.className = "model-inline";
-  modelInput.title = L("模型名（留空则按请求地址自动派生）", "Model name (auto-derived from URL if empty)");
-  const modelTag = document.createElement("span");
-  modelTag.className = "model-tag";
-  modelTag.textContent = m.model || deriveModelFromURL(m.baseUrl);
-  modelTag.title = L("按请求地址自动派生，可手动覆盖", "Auto-derived from URL, editable");
-  function updModelTag() { modelTag.textContent = m.model || deriveModelFromURL(m.baseUrl); }
-  urlWrap.append(urlInput, modelTag, modelInput);
-  tr.appendChild(urlWrap);
+  urlInput.title = L("模型名按请求地址自动派生", "Model name is auto-derived from the URL");
+  const tdUrl = document.createElement("td");
+  tdUrl.className = "c-url";
+  tdUrl.appendChild(urlInput);
+  tr.appendChild(tdUrl);
 
-  // 列 3：API Key（打码 + 显示/隐藏切换 + 保存）
-  const keyWrap = document.createElement("div");
-  keyWrap.className = "cell-input key-cell";
+  // 列 3：API Key（打码 + 显示/隐藏；点底部「保存」统一写入）
   const keyInput = document.createElement("input");
   keyInput.type = "password";
   keyInput.value = "";   // 永不回读明文；placeholder 说明已保存状态
@@ -393,6 +387,7 @@ function buildModelRow(m, idx, hasKey) {
     : L("填入 API Key", "Enter API key");
   keyInput.spellcheck = false;
   keyInput.className = "mono-url";
+  state.modelKeyInputs[idx] = keyInput;
   const revealBtn = document.createElement("button");
   revealBtn.className = "ghost sm key-reveal";
   revealBtn.type = "button";
@@ -404,36 +399,17 @@ function buildModelRow(m, idx, hasKey) {
     keyInput.type = revealed ? "text" : "password";
     revealBtn.textContent = revealed ? "🙈" : "👁";
   });
-  const saveKeyBtn = document.createElement("button");
-  saveKeyBtn.className = "ghost sm";
-  saveKeyBtn.textContent = L("保存", "Save");
-  saveKeyBtn.addEventListener("click", async () => {
-    const key = keyInput.value.trim();
-    if (!key) { toast(L("Key 不能为空", "API key required"), true); return; }
-    saveKeyBtn.disabled = true;
-    try {
-      const r = await api("/api/keys", {
-        method: "POST",
-        body: JSON.stringify({ keyRef: m.keyRef, key }),
-      });
-      keyInput.value = "";
-      keyInput.type = "password"; revealed = false; revealBtn.textContent = "👁";
-      if (!Array.isArray(state.config.hasKeys)) state.config.hasKeys = [];
-      state.config.hasKeys[idx] = true;
-      keyInput.placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
-      toast(L(`Key 已保存（${r.masked}）`, `Key saved (${r.masked})`));
-    } catch (err) {
-      toast(L("Key 保存失败：", "Cannot save key: ") + err.message, true);
-    } finally {
-      saveKeyBtn.disabled = false;
-    }
-  });
-  keyWrap.append(keyInput, revealBtn, saveKeyBtn);
-  tr.appendChild(keyWrap);
+  const tdKey = document.createElement("td");
+  tdKey.className = "c-key";
+  const keyWrap = document.createElement("div");
+  keyWrap.className = "key-wrap";
+  keyWrap.append(keyInput, revealBtn);
+  tdKey.appendChild(keyWrap);
+  tr.appendChild(tdKey);
 
   // 列 4：测试 + 删除
-  const actWrap = document.createElement("div");
-  actWrap.className = "cell-actions";
+  const tdAct = document.createElement("td");
+  tdAct.className = "c-act";
   const testBtn = document.createElement("button");
   testBtn.className = "ghost sm";
   testBtn.textContent = L("测试", "Test");
@@ -473,8 +449,11 @@ function buildModelRow(m, idx, hasKey) {
     if (Array.isArray(state.config.hasKeys)) state.config.hasKeys.splice(idx, 1);
     renderModels();
   });
+  const actWrap = document.createElement("div");
+  actWrap.className = "act-wrap";
   actWrap.append(testBtn, delBtn);
-  tr.appendChild(actWrap);
+  tdAct.appendChild(actWrap);
+  tr.appendChild(tdAct);
 
   return tr;
 }
@@ -587,7 +566,34 @@ async function saveModels() {
     toast(L("最多 6 个模型", "At most 6 models"), true);
     return;
   }
-  await persistConfig($("modelSavedHint"), L("模型已保存", "Models saved"));
+  const ok = await persistConfig($("modelSavedHint"), L("模型已保存", "Models saved"));
+  if (!ok) return;
+  // 统一写入各行填入的 API Key（留空 = 不修改）
+  const inputs = state.modelKeyInputs || [];
+  let saved = 0;
+  for (let i = 0; i < inputs.length; i++) {
+    const v = (inputs[i] ? inputs[i].value : "").trim();
+    if (!v) continue;
+    const m = state.config.models[i];
+    if (!m) continue;
+    try {
+      const r = await api("/api/keys", {
+        method: "POST",
+        body: JSON.stringify({ keyRef: m.keyRef, key: v }),
+      });
+      if (r && r.ok) {
+        inputs[i].value = "";
+        inputs[i].placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
+        if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[i] = true;
+        saved++;
+      } else {
+        toast(L("Key 保存失败：", "Key save failed: ") + (r && r.error ? r.error : ""), true);
+      }
+    } catch (err) {
+      toast(L("Key 保存失败：", "Key save failed: ") + err.message, true);
+    }
+  }
+  if (saved) toast(L(`已保存 ${saved} 个 API Key`, `Saved ${saved} API key(s)`));
 }
 
 function saveConfig() {
