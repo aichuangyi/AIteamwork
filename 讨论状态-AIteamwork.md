@@ -277,4 +277,7 @@
 - [x] `build.bat` 端到端：`dist\aiteamwork.exe` 与 `aiteamwork.exe` 均 carries version 0.9.0、`[OK] version self-check passed`、`[OK] vcs provenance check passed, revision=60d140d118cdcb0a11612c6674de5d3290de4d94`（与 HEAD 一致）。
 - [x] 文档同步：`CHANGELOG.md` 新增 [0.9.0] 段（Added 4 条 + 布局/死锁 Fixed 3 条归档）；`开发文档.md` v1.3 定稿 + M7 里程碑。
 - [x] 提交 `60d140d`（14 files, 920+/91-）已推送 origin/main（`dcb3993..60d140d main -> main`），HEAD 干净，根目录 exe 已同步 0.9.0。
+- [x] `pack.bat` 出包（HEAD 干净 `fcaee0d`）：`AIteamwork-v0.9.0.zip` **3,167,137 B**，条目 4 个：`aiteamwork.exe`（7,835,136 B）/ `aiteamwork.exe.sha256` / `CHANGELOG.md` / `README.md`；zip SHA256 `D06147FDD6A9C872B5CC3252C9D3D0175B8A1E32B72B6207287C157B1AEE0F58`。
+- [x] GitHub Release `v0.9.0` 已发布（自主完成，同 v0.7.0/v0.8.0 流程）：Release id `483212540`（正式版、非草稿、非预发布），附件 `AIteamwork-v0.9.0.zip`（asset id `885094630`、3,167,137 B、state=uploaded、digest `sha256:d06147fd…` 与本地一致）。**上传踩坑记录**：PowerShell `Invoke-RestMethod` byte[] 体与 curl `-F` multipart 均被 GitHub uploads 端点原样存储（multipart 整体入资产）→ 改裸文件体 + `Content-Type: application/zip` + `--data-binary` 一次成功；CDN 会缓存已删除坏资产的下载 URL，验证须带随机 query 破缓存。
+- [x] 发布后验证：公开 API `releases/latest` 返回 `tag=v0.9.0`；缓存破坏下载 size=3,167,137、SHA256 与本地一致；发布后真实回归（起 `aiteamwork.exe` pid 随机端口）→ `GET /api/update/check` 200，`current=0.9.0`、`latest=0.9.0`、`assetName=AIteamwork-v0.9.0.zip`、`assetSize=3167137`、`assetUrl` 已解析、`hasNew=false` → `POST /api/quit` 干净退出（code=0）。
 - [ ] M8（v0.10.0 讨论双轨）待搭子/用户放行后开工，先文档后码。
