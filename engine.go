@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -211,10 +212,14 @@ func modelIDs(models []ModelConfig) []string {
 	return out
 }
 
-// runRelay 接力主流程：首轮 A→B→C 顺序发言；可选第 2 轮修订 + 综合结论。
+// runRelay 快速模式四段式（§3.1 v1.3）：段1 A → 段2 B → 段3 C → 段4 A（主席收口）。
+// N 个模型时：段1..段N 顺序发言（round=1），第 N+1 段由段1 的模型收口（round=2 rev=0）。
+// N=3 时固定 4 段 / 4 次调用；旧稿是 6 次（含第 2 轮修订），v1.3 取消修订轮。
 func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 	hub := globalHub
 	models := s.Models
+	timeoutSec := cfg.Settings.TimeoutSec
+	language := cfg.Settings.Language
 
 	// 缺席（§3.4）：单模型宕掉不中断整场，标注后继续；全员缺席才判失败
 	absent := map[string]string{}
@@ -223,22 +228,53 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 		hub.publish("absent", map[string]any{"speaker": m.ID, "name": m.Name, "message": msg})
 	}
 
-	// Round 1：顺序发言，后手看全部前文（§3.1）
+	// formatNote 快速模式的格式瑕疵一律降级（§3.1：不补问、不重试、不丢正文），
+	// 但"不视为已完成处置"——主席仍须覆盖该议题，导出要披露。
+	var formatNotes []map[string]any
+	formatNote := func(speaker string, notes []string) {
+		if len(notes) == 0 {
+			return
+		}
+		payload := map[string]any{"speaker": speaker, "notes": notes}
+		formatNotes = append(formatNotes, payload)
+		hub.publish("format_note", payload)
+	}
+
+	// 段1..段N：顺序发言（round=1）。段1 = 开题，其余 = 三小节增删改。
 	hub.publish("round_start", map[string]any{"round": 1, "speakers": modelIDs(models)})
-	for _, m := range models {
+	assigned := []ChangeItem{}
+	for i, m := range models {
 		if ctx.Err() != nil {
+			mergeMeta(s.Dir, map[string]any{"absent": absent})
 			finishAs(s, "stopped", hub)
 			return
 		}
-		if msg := speak(ctx, s, m, 1, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub); msg != "" {
-			noteAbsent(m, msg)
+		kind := relayKindCritique
+		if i == 0 {
+			kind = relayKindOpening
 		}
+		seg := relaySegment{Index: i + 1, Total: len(models), Kind: kind}
+		body, errMsg := speakRelay(ctx, s, m, 1, 0, timeoutSec, language, seg, nil, hub)
+		if errMsg != "" {
+			noteAbsent(m, errMsg)
+			continue
+		}
+		if kind != relayKindCritique {
+			continue // 段1 不产 changes，不解析
+		}
+		sec := parseRelaySections(body)
+		notes := sec.Notes
+		if len(sec.Missing) > 0 {
+			notes = append([]string{"缺少小节：" + strings.Join(sec.Missing, "、") + "（格式未达标，正文保留）"}, notes...)
+		}
+		formatNote(m.ID, notes)
+		// 截断已在 parseRelaySections 内完成，这里才赋号（顺序不能颠倒，见 §4.3）
+		assigned = append(assigned, numberChanges(m.ID, relayLetter(seg.Index), sec.Changes)...)
 	}
 	hub.publish("round_end", map[string]any{"round": 1})
 
-	// Round 2（可配）：前 N-1 位修订自己上一版（rev=1 追加块），
-	// 最后一位综合结论（§3.1）
 	if ctx.Err() != nil {
+		mergeMeta(s.Dir, map[string]any{"absent": absent})
 		finishAs(s, "stopped", hub)
 		return
 	}
@@ -248,41 +284,56 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 		finishAs(s, "error", hub)
 		return
 	}
-	if cfg.Settings.EnableRevision && cfg.Settings.MaxRounds >= 2 {
-		hub.publish("round_start", map[string]any{"round": 2, "speakers": modelIDs(models)})
-		for i, m := range models {
-			if ctx.Err() != nil {
-				finishAs(s, "stopped", hub)
-				return
-			}
-			if _, bad := absent[m.ID]; bad {
-				continue // 上轮已缺席：本轮不再烧一次超时
-			}
-			// 最后一位：综合结论（不带 rev）
-			if i == len(models)-1 {
-				if msg := speak(ctx, s, m, 2, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub); msg != "" {
-					noteAbsent(m, msg)
-					continue
-				}
-				hub.publish("final", map[string]any{"speaker": m.ID})
-			} else {
-				// 其余：修订上一版（rev=1 追加，原稿保留）
-				if msg := speak(ctx, s, m, 2, 1, cfg.Settings.TimeoutSec, cfg.Settings.Language, hub); msg != "" {
-					noteAbsent(m, msg)
-				}
+
+	// 段N+1：主席收口（round=2 rev=0）。主席 = 段1 的模型；
+	// 主席缺席则顺延下一位在场模型（§3.3），chairByRound 记进 meta（§4.3）。
+	chair := models[0]
+	if _, bad := absent[chair.ID]; bad {
+		for _, m := range models {
+			if _, miss := absent[m.ID]; !miss {
+				chair = m
+				break
 			}
 		}
-		hub.publish("round_end", map[string]any{"round": 2})
+	}
+
+	undisposed := []string{}
+	disposals := []ChairDisposal{}
+	chairOK := false
+	hub.publish("round_start", map[string]any{"round": 2, "speakers": []string{chair.ID}})
+	seg := relaySegment{Index: len(models) + 1, Total: len(models), Kind: relayKindChair}
+	body, errMsg := speakRelay(ctx, s, chair, 2, 0, timeoutSec, language, seg, assigned, hub)
+	if errMsg != "" {
+		noteAbsent(chair, errMsg)
 	} else {
-		// 未开修订轮：首轮最后一位发言即结论（若其缺席则无结论，已如实标注）
-		last := models[len(models)-1]
-		if _, bad := absent[last.ID]; !bad {
-			hub.publish("final", map[string]any{"speaker": last.ID})
+		chairOK = true
+		rep := parseChairDisposals(body)
+		missing, unknown := validateDisposals(assigned, rep.Disposals)
+		disposals = rep.Disposals
+		undisposed = missing
+		notes := rep.Notes
+		if len(unknown) > 0 {
+			notes = append(notes, "处置里出现未知编号："+strings.Join(unknown, "、"))
 		}
+		if len(missing) > 0 {
+			notes = append([]string{"未处置：" + strings.Join(missing, "、") + "（格式未达标，正文保留）"}, notes...)
+		}
+		formatNote(chair.ID, notes)
+		hub.publish("final", map[string]any{"speaker": chair.ID})
+	}
+	hub.publish("round_end", map[string]any{"round": 2})
+
+	patch := map[string]any{
+		"relayChanges":     assigned,
+		"relayDisposals":   disposals,
+		"relayUndisposed":  undisposed,
+		"relayFormatNotes": formatNotes,
+		"chairByRound":     []map[string]any{{"round": 2, "chair": chair.ID, "ok": chairOK}},
 	}
 	if len(absent) > 0 {
-		mergeMeta(s.Dir, map[string]any{"absent": absent})
+		patch["absent"] = absent
 	}
+	mergeMeta(s.Dir, patch)
 	finishAs(s, "done", hub)
 }
 
@@ -410,21 +461,21 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 	return "", lastErr
 }
 
-// speak 接力发言：读黑板 → 接力上下文视图 → speakCoreErr。
-// 返回 "" 表示成功；否则为失败原因（调用方据此标记缺席并继续，§3.4）。
-func speak(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeoutSec int, language string, hub *hub) string {
+// speakRelay 快速模式单段发言：读黑板 → 段提示词 → speakCoreErr。
+// 与旧 speak 的区别：**返回正文**（调用方要解析三小节 / 主席处置），
+// 并按段类型切换提示词。返回 (body, "") 表示成功。
+func speakRelay(ctx context.Context, s *Session, m ModelConfig, round, rev, timeoutSec int,
+	language string, seg relaySegment, pending []ChangeItem, hub *hub) (string, string) {
 	// 读黑板（引擎代读，§2 规则 1）→ 过滤出接力上下文视图
 	data, err := os.ReadFile(s.BoardPath)
 	if err != nil {
 		msg := "读取黑板失败: " + err.Error()
 		hub.publish("error", map[string]any{"speaker": m.ID, "message": msg})
-		return msg
+		return "", msg
 	}
-	speeches := parseBoard(string(data))
-	contextText := buildRelayContext(s.Question, speeches)
-	_, errMsg := speakCoreErr(ctx, s, m, round, rev, timeoutSec, language,
-		buildSystemPrompt(m, round, rev, language), contextText, hub)
-	return errMsg
+	contextText := buildRelayContext(s.Question, parseBoard(string(data)))
+	return speakCoreErr(ctx, s, m, round, rev, timeoutSec, language,
+		buildRelayPrompt(m, seg, language, pending), contextText, hub)
 }
 
 // abortRelay 发言失败收尾：用户停止 → stopped，其余 → error（M2 停止正确性）。
@@ -451,26 +502,60 @@ func finishAs(s *Session, status string, hub *hub) {
 	})
 }
 
-// buildSystemPrompt 人设 + 语言 + 输出说明（§8 提示词外置，M1 内嵌默认）。
-func buildSystemPrompt(m ModelConfig, round, rev int, language string) string {
-	persona := map[string]string{
-		"proposer":    "你是「提案者」：直接给出你的方案或立场，论证具体、可检验。",
-		"reviewer":    "你是「审查者」：你的职责是找茬——指出前述方案的风险、漏洞与反例，必须认真反驳，不要客气。",
-		"synthesizer": "你是「综合者」：综合各方观点，给出最终结论与行动建议。",
-	}[m.Persona]
-	if persona == "" {
-		persona = "你是这场多人讨论的一名成员，请给出你的独立观点。"
+// relaySegmentKind 快速模式的段类型（§3.1 四段式）：
+// 段1 开题 → 段2..段N 增删改 → 段N+1 主席收口。
+type relaySegmentKind int
+
+const (
+	relayKindOpening relaySegmentKind = iota
+	relayKindCritique
+	relayKindChair
+)
+
+// relaySegment 段的元信息。Index 从 1 起；Total 是发言模型数（不含主席段）。
+type relaySegment struct {
+	Index int
+	Total int
+	Kind  relaySegmentKind
+}
+
+// buildRelayPrompt 快速模式段提示词（§3.1 + §4.3）。
+// 三小节标题与处置格式是**机器契约**：固定字面量、不随输出语言变化，
+// 与 `aiteamwork-verdict` 围栏名同理——否则英文模式要先翻译再解析。
+func buildRelayPrompt(m ModelConfig, seg relaySegment, language string, pending []ChangeItem) string {
+	var b strings.Builder
+	b.WriteString(personaText(m))
+	b.WriteString(fmt.Sprintf("\n用%s回答，语气对等、直接。\n", languageName(language)))
+	b.WriteString("你的正文可以自由使用 Markdown（### 标题、代码围栏、列表都行），引擎按机器锚点切分记录，你的排版不会破坏讨论结构。\n\n")
+
+	switch seg.Kind {
+	case relayKindOpening:
+		b.WriteString(fmt.Sprintf("这是本场讨论的第 1 段（共 %d 段，最后由你收口）。\n", seg.Total+1))
+		b.WriteString("请只输出三件事，不要客套、不要复述别人的话：\n")
+		b.WriteString("1. 你的立场或方案；\n2. 关键依据（要可检验，不要空泛）；\n3. 你自己最不确定的一点。\n")
+	case relayKindCritique:
+		b.WriteString(fmt.Sprintf("这是本场讨论的第 %d 段（共 %d 段）。前面已有发言。\n", seg.Index, seg.Total+1))
+		b.WriteString("**只对前文做增删改，不要重写你自己的完整方案。**\n\n")
+		b.WriteString("必须严格输出下面三个 Markdown 小节，**标题逐字照抄**（缺一节即格式未达标；某节确实没有内容就写「无」）：\n\n")
+		b.WriteString("## 我保留\n- [keep] 目标\n")
+		b.WriteString("## 我修正\n- [modify] 目标：理由\n")
+		b.WriteString("## 我新增\n- [add] 目标：理由\n\n")
+		b.WriteString("规则：每条一行；标签只能是 keep / modify / add / drop；目标必填；理由可省略；每个模型最多 5 条。\n")
+	case relayKindChair:
+		b.WriteString(fmt.Sprintf("你是本场的主席，负责第 %d 段收口（共 %d 段）。前面各段发言都在下面。\n", seg.Index, seg.Total+1))
+		b.WriteString("必须严格输出下面五栏，标题逐字照抄：\n\n")
+		b.WriteString("## 最终答案\n（可直接使用，不要写\"以上是讨论结果\"这类套话）\n")
+		b.WriteString("## 我改了什么看法\n（采纳了谁、被什么说服；什么都没改就明说）\n")
+		b.WriteString("## 少数派保留意见\n（未被采纳的明确异议，逐条列；没有就写「无」）\n")
+		b.WriteString("## 前提与风险\n（结论成立依赖的条件）\n")
+		b.WriteString("## 逐条处置\n（必须覆盖下面清单里的每一个编号，一行一条，格式：`- B1 采纳：理由`；动作只能是 采纳 / 不采纳 / defer）\n")
+		if p := renderPendingChanges(pending); p != "" {
+			b.WriteString("\n待处置清单：\n" + p)
+		} else {
+			b.WriteString("\n待处置清单为空（前面没有产出任何变更），本栏写「无」。\n")
+		}
 	}
-	out := fmt.Sprintf(
-		"%s\n"+
-			"用%s讨论，语气对等、直接。\n"+
-			"你的正文可以自由使用 Markdown（### 标题、代码围栏、列表都行），\n"+
-			"引擎按机器锚点切分记录，你的排版不会破坏讨论结构。\n",
-		persona, languageName(language))
-	if rev > 0 {
-		out += "这是第二轮：请你认真修订你自己上一版的立场（指出哪里想错了、哪里要坚持），给出修订后的版本。\n"
-	}
-	return out
+	return b.String()
 }
 
 func languageName(lang string) string {

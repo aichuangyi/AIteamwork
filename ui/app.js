@@ -90,7 +90,7 @@ const I18N = {
     newChat: "新建对话", recent: "最近会话", noSessions: "暂无会话",
     models: "模型", settings: "设置", quit: "退出",
     relay: "接力", roundtable: "圆桌",
-    quickTitle: "快速", quickMeta: "接力 · 1 轮",
+    quickTitle: "快速", quickMeta: "接力 · A→B→C→A 四段",
     quickDesc: "几个人依次发表意见，最后一位汇总。",
     discTitle: "讨论", discMeta: "圆桌 · 辩到共识",
     discDesc: "先各自盲答，再互相辩论，直到没有异议；如果没有达成共识，会明确告诉你还差哪些意见。",
@@ -109,7 +109,6 @@ const I18N = {
     labFoldSidebar: "启动即折叠侧栏",
     labTimeout: "单次发言超时（秒）", labMaxRounds: "最大讨论轮数",
     labLang: "模型发言语言",
-    labRevision: "启用第 2 轮修订（前 N-1 位修订自己上一版，末位出结论）",
     btnOpenAppDir: "打开配置目录", btnOpenSessionsDir: "打开会话目录",
     dataHint: "绿色版：配置、Key、会话全部在 exe 同级目录，不写注册表、不写系统目录。",
     secUpdate: "更新", labAutoUpdate: "启动时自动检查新版本", btnCheckUpdate: "检查新版本",
@@ -130,7 +129,7 @@ const I18N = {
     newChat: "New chat", recent: "Recent", noSessions: "No sessions yet",
     models: "Models", settings: "Settings", quit: "Quit",
     relay: "Relay", roundtable: "Roundtable",
-    quickTitle: "Quick", quickMeta: "Relay · 1 round",
+    quickTitle: "Quick", quickMeta: "Relay · A→B→C→A, 4 turns",
     quickDesc: "Models speak in turn; the last one summarizes.",
     discTitle: "Discussion", discMeta: "Roundtable · to consensus",
     discDesc: "Blind first answers, then debate until no objections; if no consensus, you'll be told exactly which views are still open.",
@@ -149,7 +148,6 @@ const I18N = {
     labFoldSidebar: "Start with the sidebar collapsed",
     labTimeout: "Timeout per turn (s)", labMaxRounds: "Max rounds",
     labLang: "Model reply language",
-    labRevision: "Enable revision pass 2 (first N-1 revise, the last concludes)",
     btnOpenAppDir: "Open config folder", btnOpenSessionsDir: "Open sessions folder",
     dataHint: "Portable build: config, keys and sessions live next to the exe — no registry, no system folders.",
     secUpdate: "Updates", labAutoUpdate: "Check for updates at startup",
@@ -271,8 +269,6 @@ function selectMode(mode) {
     const input = card.querySelector("input");
     if (input) input.checked = on;
   });
-  const revRow = $("revRow");
-  if (revRow) revRow.hidden = state.mode === "roundtable"; // 圆桌轮次由引擎调度，第 2 轮修订不适用
 }
 
 async function openDir(target) {
@@ -510,8 +506,6 @@ function renderSettings() {
   $("cfgTimeout").value = s.timeoutSec || 120;
   $("cfgMaxRounds").value = s.maxRounds || 5;
   $("cfgLanguage").value = s.language || "zh";
-  $("cfgRevision").checked = !!s.enableRevision;
-  $("revRow").hidden = state.mode === "roundtable"; // 圆桌轮次由引擎调度，第 2 轮修订不适用
   $("dataDirPath").textContent = cfg.dataDir || "—";
   $("aboutVer").textContent = "AIteamwork v" + (window.AITEAMWORK_VERSION || "");
   $("cfgSavedHint").textContent = "";
@@ -534,7 +528,6 @@ function syncSettingsFromUI() {
   s.timeoutSec = parseInt($("cfgTimeout").value, 10) || 120;
   s.maxRounds = parseInt($("cfgMaxRounds").value, 10) || 5;
   s.language = $("cfgLanguage").value || "zh";
-  s.enableRevision = $("cfgRevision").checked;
   return s;
 }
 

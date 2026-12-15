@@ -95,7 +95,6 @@ func TestRelayRetryExhaustedThenAbsent(t *testing.T) {
 	defer srv.Close()
 
 	cfg := defaultConfig()
-	cfg.Settings.EnableRevision = false
 	cfg.Settings.TimeoutSec = 20
 
 	// 防跨用例事件串场：清掉上一场 retry/absent 事件（startSession 内也会再清一次）
@@ -155,7 +154,6 @@ func TestRetryEmptyResponseNotWritten(t *testing.T) {
 	defer srv.Close()
 
 	cfg := defaultConfig()
-	cfg.Settings.EnableRevision = false
 	cfg.Settings.TimeoutSec = 20
 
 	// 防跨用例事件串场：清掉上一场 retry/absent 事件（startSession 内也会再清一次）
@@ -175,8 +173,13 @@ func TestRetryEmptyResponseNotWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(parseBoard(string(board))); n != 1 {
-		t.Fatalf("empty response must not write a segment: %d segments, board=%q", n, board)
+	// v1.3 四段式：A 开题（round=1）+ A 主席收口（round=2）两段；
+	// B 空响应重试 3 次后缺席，不写段。
+	if n := len(parseBoard(string(board))); n != 2 {
+		t.Fatalf("四段式下 A 应写两段（开题 + 主席收口），实际 %d 段，board=%q", n, board)
+	}
+	if !strings.Contains(string(board), "at:round=2 speaker=model-a") {
+		t.Fatalf("主席收口段缺失: %q", board)
 	}
 	if meta := readMeta(s.Dir); meta["absent"] == nil {
 		t.Fatal("meta.absent must record the empty-response model")
@@ -191,7 +194,6 @@ func TestRelayAllAbsentIsError(t *testing.T) {
 	defer srv.Close()
 
 	cfg := defaultConfig()
-	cfg.Settings.EnableRevision = false
 	cfg.Settings.TimeoutSec = 10
 
 	// 防跨用例事件串场：清掉上一场 retry/absent 事件（startSession 内也会再清一次）

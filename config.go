@@ -18,8 +18,7 @@ type AppConfig struct {
 
 type Settings struct {
 	Mode             string `json:"mode"`             // relay | roundtable
-	MaxRounds        int    `json:"maxRounds"`        // 修订轮门槛：EnableRevision 开启且 MaxRounds>=2 才跑第 2 轮（默认 5）
-	EnableRevision   bool   `json:"enableRevision"`   // 接力第 2 轮修订（可配）
+	MaxRounds        int    `json:"maxRounds"`        // 讨论模式最大轮数（默认 5）；v1.3 起快速模式固定四段，不再读这个门控
 	TurnOrder        string `json:"turnOrder"`        // 暂不生效（M1 接力恒串行）
 	ContextStrategy  string `json:"contextStrategy"`  // 暂不生效（M1 接力恒 full）
 	HistoryTurns     int    `json:"historyTurns"`     // 暂不生效
@@ -75,7 +74,7 @@ func defaultConfig() *AppConfig {
 	return &AppConfig{
 		Version: 1,
 		Settings: Settings{
-			Mode: "relay", MaxRounds: 5, EnableRevision: true,
+			Mode: "relay", MaxRounds: 5,
 			TurnOrder: "serial", ContextStrategy: "full", HistoryTurns: 0,
 			IncludeReasoning: false, Language: "zh",
 			TimeoutSec: 120, Retries: 2,

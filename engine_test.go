@@ -212,7 +212,8 @@ func TestStopHaltsUpstreamRequests(t *testing.T) {
 	defer srv.Close()
 
 	cfg := defaultConfig()
-	cfg.Settings.EnableRevision = false // 只跑首轮 3 连发，便于断言
+	// 快速模式 v1.3 起固定四段（段1..段3 + 主席收口），没有"修订轮"门控可关；
+	// 本用例在第 2 段发起请求后停止，断言停止语义本身。
 	models := []ModelConfig{
 		{ID: "a", Name: "提案者", Provider: "openai", BaseURL: srv.URL, Model: "m",
 			APIKey: "k", Caps: Capabilities{SupportsSystem: true, SupportsTemperature: true}},

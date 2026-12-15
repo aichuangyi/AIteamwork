@@ -170,7 +170,7 @@ func stripForExport(s string) string {
 // 立场取每 speaker 的最新版本（round 大者优先，同 round 取 rev 大者）。
 // names：id→显示名映射（config.json），导出标题用显示名而非内部 id——
 // 这个格式的主要用途是贴给外部 AI，id 对面看不懂。
-func buildPasteExport(question string, speeches []Speech, names map[string]string) string {
+func buildPasteExport(question string, speeches []Speech, names map[string]string, rx *RelayExport) string {
 	var b strings.Builder
 	b.WriteString("# 问题\n\n" + question + "\n\n")
 	latest := map[string][2]int{}
@@ -185,7 +185,108 @@ func buildPasteExport(question string, speeches []Speech, names map[string]strin
 			continue
 		}
 		title := fmt.Sprintf("## %s（第 %d 轮%s）\n\n", displayName(s.Speaker, names), s.Round, revNote(s.Rev))
+		// 快速模式：段4 是主席收口而不是"第 2 轮修订"，标题要如实（§3.1）
+		if rx != nil && rx.Chair != "" && s.Speaker == rx.Chair && s.Round >= 2 {
+			title = fmt.Sprintf("## %s（主席结论）\n\n", displayName(s.Speaker, names))
+		}
 		b.WriteString(title + stripForExport(s.Body) + "\n\n")
+	}
+	b.WriteString(renderRelayChanges(rx, names))
+	return b.String()
+}
+
+// RelayExport 快速模式导出的附加信息（从 meta.json 读；圆桌会话为空）。
+type RelayExport struct {
+	Changes     []ChangeItem
+	Disposals   []ChairDisposal
+	Undisposed  []string
+	Chair       string
+	FormatNotes []map[string]any
+}
+
+// relayExportFromMeta 从 meta 还原快速模式导出信息；圆桌会话或旧会话返回 nil。
+func relayExportFromMeta(meta map[string]any) *RelayExport {
+	if meta == nil {
+		return nil
+	}
+	rx := &RelayExport{}
+	changed := false
+	if v, ok := meta["relayChanges"]; ok {
+		if raw, err := json.Marshal(v); err == nil && json.Unmarshal(raw, &rx.Changes) == nil && len(rx.Changes) > 0 {
+			changed = true
+		}
+	}
+	if v, ok := meta["relayDisposals"]; ok {
+		if raw, err := json.Marshal(v); err == nil {
+			_ = json.Unmarshal(raw, &rx.Disposals)
+		}
+	}
+	if v, ok := meta["relayUndisposed"]; ok {
+		if raw, err := json.Marshal(v); err == nil && json.Unmarshal(raw, &rx.Undisposed) == nil && len(rx.Undisposed) > 0 {
+			changed = true
+		}
+	}
+	if v, ok := meta["chairByRound"]; ok {
+		var chairs []struct {
+			Chair string `json:"chair"`
+		}
+		if raw, err := json.Marshal(v); err == nil && json.Unmarshal(raw, &chairs) == nil && len(chairs) > 0 {
+			rx.Chair = chairs[len(chairs)-1].Chair
+		}
+	}
+	if v, ok := meta["relayFormatNotes"]; ok {
+		if raw, err := json.Marshal(v); err == nil {
+			_ = json.Unmarshal(raw, &rx.FormatNotes)
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return rx
+}
+
+// renderRelayChanges 导出「谁改了什么」+「未处置」披露（§3.1 / §4.3）。
+// 快速模式没有台账，这两块就是它等价于圆桌「少数派 / parked」的披露义务：
+// 主席漏掉某条变更必须被看见，不能因为"格式未达标"就静默消失。
+func renderRelayChanges(rx *RelayExport, names map[string]string) string {
+	if rx == nil || (len(rx.Changes) == 0 && len(rx.Undisposed) == 0) {
+		return ""
+	}
+	var b strings.Builder
+	if len(rx.Changes) > 0 {
+		disp := map[string]ChairDisposal{}
+		for _, d := range rx.Disposals {
+			disp[d.ID] = d
+		}
+		b.WriteString("## 谁改了什么\n\n")
+		for _, c := range rx.Changes {
+			line := fmt.Sprintf("- %s [%s] %s（%s）", c.ID, c.Tag, c.Target, displayName(c.By, names))
+			if d, ok := disp[c.ID]; ok {
+				line += " → " + d.Action
+				if d.Reason != "" {
+					line += "：" + d.Reason
+				}
+			} else {
+				line += " → 未处置"
+			}
+			b.WriteString(line + "\n")
+		}
+		b.WriteString("\n")
+	}
+	if len(rx.Undisposed) > 0 {
+		byID := map[string]ChangeItem{}
+		for _, c := range rx.Changes {
+			byID[c.ID] = c
+		}
+		b.WriteString(fmt.Sprintf("## 未处置（主席未覆盖，共 %d 条）\n\n", len(rx.Undisposed)))
+		for _, id := range rx.Undisposed {
+			if c, ok := byID[id]; ok {
+				b.WriteString(fmt.Sprintf("- %s [%s] %s（%s 提出）\n", id, c.Tag, c.Target, displayName(c.By, names)))
+			} else {
+				b.WriteString("- " + id + "\n")
+			}
+		}
+		b.WriteString("\n")
 	}
 	return b.String()
 }

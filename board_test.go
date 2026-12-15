@@ -146,7 +146,7 @@ func TestBuildPasteExportStripsAnchorsAndVerdict(t *testing.T) {
 		{Round: 1, Speaker: "modelA", Body: "我的方案如下：\n\n```json\n{\"example\": true}\n```\n\n注意这是正文示例。"},
 		{Round: 1, Speaker: "modelB", Body: "反对。理由：\n\n<!-- 这是正文里的注释，不是锚点 -->"},
 	}
-	got := buildPasteExport("问题X", speeches, map[string]string{"modelA": "提案者", "modelB": "审查者"})
+	got := buildPasteExport("问题X", speeches, map[string]string{"modelA": "提案者", "modelB": "审查者"}, nil)
 	if strings.Contains(got, "<!-- at:") {
 		t.Fatalf("可粘贴版残留机器锚点: %s", got)
 	}
@@ -163,7 +163,7 @@ func TestBuildPasteExportStripsAnchorsAndVerdict(t *testing.T) {
 
 // P3：names 缺失时回退 id，不至于出现空标题。
 func TestBuildPasteExportFallsBackToID(t *testing.T) {
-	got := buildPasteExport("Q", []Speech{{Round: 1, Speaker: "solo", Body: "正文"}}, nil)
+	got := buildPasteExport("Q", []Speech{{Round: 1, Speaker: "solo", Body: "正文"}}, nil, nil)
 	if !strings.Contains(got, "## solo") {
 		t.Fatalf("names 缺失应回退 id: %s", got)
 	}
