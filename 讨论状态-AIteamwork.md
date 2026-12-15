@@ -252,3 +252,15 @@
 - [x] `build.bat` 端到端：两份二进制均 carries version 0.8.0、`[OK] version self-check passed`、`[OK] vcs provenance check passed, revision=545db54…`（与 HEAD 一致）。
 - [x] 文档同步：`开发文档.md` §9 模型面板条目改写为三列表格口径。
 - [x] 提交 `545db54`（ui: rework model config as three-column table，4 files, 169+/174-）已推送 origin/main，HEAD 干净。
+
+### 模型面板布局修复 + Key 保存死锁修复 — pi（提交 0bd6e35）
+- 背景：用户反馈「左侧空白露出来、表格只显示一部分、整体零碎」。浏览器几何实测定位两个根因：
+  - `buildModelRow` 往 `<tr>` 塞 `<div>` 而非 `<td>` → 列布局失效，四列挤在同一 x，右侧整片空白；
+  - 表格作为 drawer-body flex 子项被压缩 → 底部截断。
+- JS（ui/app.js）：`renderModels`/`buildModelRow` 重写为 colgroup（17%/41%/27%/15%）+ 4 个真 `<td>`；表格套 `.model-card` 成整体；Key 列 input + 👁 reveal 包 `.key-wrap`，操作列按钮包 `.act-wrap`；删死代码 PERSONAS/PERSONA_EN/PROVIDERS；`saveModels` 改为 persistConfig 后遍历 `state.modelKeyInputs` 统一 `POST /api/keys`（留空不修改，成功清空输入 + hasKeys[i]=true）。
+- CSS（ui/style.css）：`.model-card` 卡片 + `#modelCards { flex: 0 0 auto }` 防压缩 + `table-layout: fixed`；td 保持 table-cell（曾误给 td 设 display:flex 致第 4 列重叠，已改内部 wrapper）。
+- **服务端真 bug**：`GET /api/config` 处理器 `keysMu.RLock()`（82 行）未配对 RUnlock 即返回，读锁泄漏；随后 `POST /api/keys` 写锁永久阻塞 → 浏览器「保存 Key」无响应。server.go 合并为单次 RLock/RUnlock；server_test.go 新增回归测试 `TestConfigGetThenKeysPostNoDeadlock`（GET 后 POST 3s 内完成）。
+- 验证：`node --check` exit=0；`gofmt -l .` 空；`go vet` exit=0；全量测试 PASS（71 函数）/0 FAIL；build.bat 全绿（两份二进制 0.8.0，vcs revision=0bd6e35）。
+- 运行时端到端（真实 HTTP + CDP 几何）：端口 11562，四列实测 68/165/109/60（x=429/498/662/771，无重叠），卡片 427px 完整、drawer 无横向溢出；UI 填 Key → 点「保存」→ toast「已保存 1 个 API Key」+ placeholder 变「已保存，留空不修改」+ 输入清空；`/api/config` GET 与 `/api/keys` POST 均即时返回（死锁消除）。
+- 文档：`开发文档.md` §9 模型面板条目改写为卡片内表格 + 底部保存口径；CHANGELOG 新增 [Unreleased] Fixed 段。
+- 提交 `0bd6e35`（7 files, 132+/102-）；本节证据随本提交推送 origin/main，HEAD 干净，根目录 exe 已同步。
