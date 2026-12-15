@@ -264,3 +264,17 @@
 - 运行时端到端（真实 HTTP + CDP 几何）：端口 11562，四列实测 68/165/109/60（x=429/498/662/771，无重叠），卡片 427px 完整、drawer 无横向溢出；UI 填 Key → 点「保存」→ toast「已保存 1 个 API Key」+ placeholder 变「已保存，留空不修改」+ 输入清空；`/api/config` GET 与 `/api/keys` POST 均即时返回（死锁消除）。
 - 文档：`开发文档.md` §9 模型面板条目改写为卡片内表格 + 底部保存口径；CHANGELOG 新增 [Unreleased] Fixed 段。
 - 提交 `0bd6e35`（7 files, 132+/102-）；本节证据随本提交推送 origin/main，HEAD 干净，根目录 exe 已同步。
+
+### M7 快速四段证据 — pi（提交 60d140d，v0.9.0）
+- [x] 用户指令（搭子放行 0.9.0 开工）：快速模式改四段式 A→B→C→A（调用 6→4，主席回归第一模型），讨论模式改滚动结论 + 未决台账双轨定额喂料（v1.3 文档定稿 `7f20f5f`/`dcb3993`）。
+- [x] `relay_format.go`（新增纯函数层）：三小节「我保留/我修正/我新增」机读解析，行格式 `- [keep|modify|add|drop] 目标：理由`，理由分隔符可选（`：``——``—``－`）；每模型 ≤5 条超出截断；非法标签（如 `[bogus]`）记 note 不静默丢；赋号按模型位置（B1/B2…C1），截断在赋号前；`validateDisposals` 校验主席处置编号 ⊆ 变更编号，未知编号只记 note。
+- [x] `engine.go`：`runRelay` 四段式重写——段1 A 开题 → 段2/段3 B/C 各自对方案做增删改（只动不改写）→ 段4 A（主席）逐条处置收口；主席当轮不表态、裁决存 `chairRuling`；meta 写 `relayChanges/relayDisposals/relayUndisposed/relayFormatNotes/chairByRound`；不围栏不补问，格式不达标只记 format_note、正文不丢。
+- [x] `board.go`/`server.go`：导出（复制）增加「谁改了什么」段（`- B1 [modify] 目标（显示名） → 采纳：理由` / `→ 未处置`）+「未处置（主席未覆盖，共 N 条）」披露。
+- [x] `config.go`：删 `EnableRevision`（被四段式取代）；UI 同步清理 revRow/labRevision/cfgRevision 引用；quickMeta 改「接力 · A→B→C→A 四段」（中英）。
+- [x] 新增 `relay_format_test.go` 9 个用例：四段调用计数=4、board 4 锚点块（段4 `round=2 speaker=model-1`）、缺小节 note + 未处置披露、6 条截断 5 条、非法标签 format_note、导出含「谁改了什么」+ 未处置、赋号顺序、未知编号 note、三态处置、理由分隔符变体。
+- [x] 旧重试用例适配：`TestRetryEmptyResponseNotWritten` 四段式下 A 开题 + 主席收口两段（B 空响应重试 3 次缺席不写段）；`TestStopHaltsUpstreamRequests` 去 EnableRevision 门控。
+- [x] 验证：`node --check ui/app.js` exit=0；`gofmt -l .` 空；`go vet ./...` exit=0；全量测试 **80 顶层 PASS / 0 FAIL**、`ok aiteamwork`（71 旧 + 9 新；首轮 2 FAIL 为导出空格断言与旧段数断言，已修；并行包执行下两例超时抖动，单跑与复跑均绿）。
+- [x] `build.bat` 端到端：`dist\aiteamwork.exe` 与 `aiteamwork.exe` 均 carries version 0.9.0、`[OK] version self-check passed`、`[OK] vcs provenance check passed, revision=60d140d118cdcb0a11612c6674de5d3290de4d94`（与 HEAD 一致）。
+- [x] 文档同步：`CHANGELOG.md` 新增 [0.9.0] 段（Added 4 条 + 布局/死锁 Fixed 3 条归档）；`开发文档.md` v1.3 定稿 + M7 里程碑。
+- [x] 提交 `60d140d`（14 files, 920+/91-）已推送 origin/main（`dcb3993..60d140d main -> main`），HEAD 干净，根目录 exe 已同步 0.9.0。
+- [ ] M8（v0.10.0 讨论双轨）待搭子/用户放行后开工，先文档后码。
