@@ -281,3 +281,49 @@
 - [x] GitHub Release `v0.9.0` 已发布（自主完成，同 v0.7.0/v0.8.0 流程）：Release id `483212540`（正式版、非草稿、非预发布），附件 `AIteamwork-v0.9.0.zip`（asset id `885094630`、3,167,137 B、state=uploaded、digest `sha256:d06147fd…` 与本地一致）。**上传踩坑记录**：PowerShell `Invoke-RestMethod` byte[] 体与 curl `-F` multipart 均被 GitHub uploads 端点原样存储（multipart 整体入资产）→ 改裸文件体 + `Content-Type: application/zip` + `--data-binary` 一次成功；CDN 会缓存已删除坏资产的下载 URL，验证须带随机 query 破缓存。
 - [x] 发布后验证：公开 API `releases/latest` 返回 `tag=v0.9.0`；缓存破坏下载 size=3,167,137、SHA256 与本地一致；发布后真实回归（起 `aiteamwork.exe` pid 随机端口）→ `GET /api/update/check` 200，`current=0.9.0`、`latest=0.9.0`、`assetName=AIteamwork-v0.9.0.zip`、`assetSize=3167137`、`assetUrl` 已解析、`hasNew=false` → `POST /api/quit` 干净退出（code=0）。
 - [ ] M8（v0.10.0 讨论双轨）待搭子/用户放行后开工，先文档后码。
+
+### M8 设计 diff — pi（v0.10.0 讨论双轨，待搭子复核 §3.2/§3.3/§4 口径后再动码）
+
+#### 1. `position` 落盘（§4，v1.3 新增）
+- **现状**：`Verdict` 结构（verdict.go:36）无 position 字段；`buildRoundtablePrompt`（roundtable.go:271）Round k≥1 围栏示例只有 verdict/steelman/objections/new_issues。
+- **改法**：
+  - `Verdict` 增 `Position string \`json:"position"\``（1–2 句 ≤100 字「我当前立场」摘要）；
+  - `parseVerdictBlock` **不动放行判定**（position 不参与——缺失只记 note 不判失败，它是喂料优化不是收敛判据）；
+  - `validateVerdictShape` 增两条 note：Round k≥1 缺 position → 「缺少 position 字段（喂料将退化为正文首句）」；>100 字 → 截断到 100 字 + 「position 超长已截断」；
+  - 落盘：随 verdict 进 ledger 每轮（applyVerdictToLedger 旁挂 `positions: {speaker: position}` map 进 meta），§3.2 喂料唯一数据来源。
+- **提示词**（roundtable.go:271 围栏示例）加 `"position":"我当前立场（1–2 句）"`。
+
+#### 2. 台账定额喂料（§3.2 双轨，与轮数无关）
+- **现状**：`buildRoundtableContext`（roundtable.go:281）喂「各模型此前轮次最新发言全文 + open 台账 + parked 披露」——轮数越多越臃肿，且正文首句常是标题噪音。
+- **改法**（Round k≥1 单次喂料定额四块）：
+  1. Q（问题全文）；
+  2. 上轮结论 ≤300 字（上轮 synthesis 结论段机械截取，无结论则「上轮无综合结论」）；
+  3. 未决台账每条 1 行（`- I2（model-b 提出，第 2 轮）：claim`）+ 旁证每条 ≤80 字（`  - 旁证：…`，超长截断）；
+  4. 各模型上轮一句话立场 ≤100 字（`- model-a：position`，缺 position 退化为正文首句并标「（退化为首句）」）。
+- 「全历史 + 压缩」降为可选档（ContextStrategy=full 时走现有 buildRoundtableContext 逻辑，不删）。
+
+#### 3. 分母口径（§3.3 主席不投票）
+- **现状**：`checkConvergence`（ledger.go:238）`need := n; if n >= 4 { need = strictMajority(n) }`；`collectMinority`（ledger.go:257）不排除主席；Label 单行 `多数共识（3/4，1 位保留意见）`——**把主席算成保留意见（硬错误）**。
+- **改法**：
+  - 阈值：`need = strictMajority(len(present)-1)`（N=4→2/3 写死、N=5→3/4、N=6→3/5；**N≥5 非单调已知并写死**，不作为 bug 修）；
+  - `Total` 恒 `len(present)`（不变）；档位仍按 `len(present)`（N=2–3 全员档、N≥4 多数档）；
+  - `collectMinority` 增 `chair string` 参数，**排除主席**（主席裁决走 Label 第二行，不进少数派清单）；
+  - Label 拆两行：投票成员行（`非主席全票 2/2` / `多数共识 2/3`）+ 主席裁决行（`chair: 采纳 / 未采纳`，chairRuling 进 ledger）。
+- **回归红线**：`chair == ""` 时完全走旧逻辑（旧测试零改动）；M3/M4 已签字的圆桌用例全部保留，只在 chair 非空时进新口径。
+
+#### 4. 主席轮换（§3.2）
+- **现状**：无主席概念，synthesizer 人设 = 末位模型。
+- **改法**：`chair = models[k mod N]` 轮换（当轮不表态、不进 agree）；缺席顺延下一位在场模型；`chairByRound` 进 meta（`{round, chair}` 数组）；主席裁决存 `chairRuling`（采纳/未采纳 + 理由）进 ledger，不进 agree。
+
+#### 5. 验收断言（§11 追加）
+- N=4 一家非主席不同意 → 阈值仍 2/3（分母 4、agree=2 收敛）；
+- N=5 → 3/4、N=6 → 3/5（非单调钉死行为）；
+- collectMinority 排除主席（主席 DISAGREE 不出现在少数派清单）；
+- Label 两行（投票行 + `chair:` 行）；
+- position 缺失只记 note 不判失败、超长截断；
+- 双轨喂料：Round 2 喂料不含 Round 0/1 全文（定额断言：喂料长度与轮数无关）。
+
+#### 6. 明确不动
+- `checkConvergence`/`applyVerdictToLedger` 的**现有签名与旧行为**（chair 参数可选、空串退化），M3/M4 签字基础不回归；
+- Round 0 盲答语义、围栏唯一标识、open 只能 raisedBy 关闭、parked 反滥用（M3 已验）；
+- 导出 paste/full 双格式结构（只增chairRuling/position 披露，不重排）。
