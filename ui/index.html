@@ -134,15 +134,15 @@
         <div id="historyView" class="history" hidden></div>
       </div>
 
-      <!-- 面板一：模型（只管模型基础信息：名称 / 请求地址 / Key / 清单） -->
+      <!-- 面板一：模型（三列表格：名称 / 请求地址 + 模型名 / API Key / 操作） -->
       <aside id="modelPanel" class="drawer" hidden>
         <div class="drawer-head">
           <h3 data-i18n="modelsTitle">模型</h3>
           <button class="ghost" id="btnModelClose">✕</button>
         </div>
         <div class="drawer-body">
-          <p class="hint drawer-note" data-i18n="modelsHint">名称 / 请求地址 / API Key 三项必填；至少 3 个、最多 6 个，按顺序发言。拉取清单可免手抄模型名。</p>
-          <div id="modelCards" class="model-cards"></div>
+          <p class="hint drawer-note" data-i18n="modelsHint">三列表格：名称 / 请求地址 / API Key。模型名按请求地址自动派生、可手动覆盖；至少 3 个、最多 6 个，按顺序发言。</p>
+          <div id="modelCards"></div>
           <button class="ghost" id="btnAddModel" data-i18n="addModel">＋ 添加模型</button>
         </div>
         <div class="drawer-foot">

@@ -98,7 +98,7 @@ const I18N = {
     emptyTitle: "提出一个问题，多个模型轮流讨论直到共识",
     emptyHint: "先在「模型」面板填好至少 3 个模型的 API Key，然后在此提问",
     modelsTitle: "模型",
-    modelsHint: "名称 / 请求地址 / API Key 三项必填；至少 3 个、最多 6 个，按顺序发言。拉取清单可免手抄模型名。",
+    modelsHint: "三列表格：名称 / 请求地址 / API Key。模型名按请求地址自动派生、可手动覆盖；至少 3 个、最多 6 个，按顺序发言。",
     addModel: "＋ 添加模型", saveModels: "保存模型",
     settingsTitle: "设置",
     secAppearance: "外观与语言", secDiscussion: "讨论", secData: "数据与关于",
@@ -138,7 +138,7 @@ const I18N = {
     emptyTitle: "Ask a question — the models debate until they agree",
     emptyHint: "Fill API keys for at least 3 models in the Models panel, then ask here",
     modelsTitle: "Models",
-    modelsHint: "Name / Base URL / API key are required; 3–6 models, speaking in order. Fetch list saves typing model names.",
+    modelsHint: "Three-column table: Name / Base URL / API key. Model name is auto-derived from the URL and editable; 3–6 models, speaking in order.",
     addModel: "+ Add model", saveModels: "Save models",
     settingsTitle: "Settings",
     secAppearance: "Appearance & language", secDiscussion: "Discussion", secData: "Data & about",
@@ -304,112 +304,109 @@ const PERSONAS = { proposer: "提案者", reviewer: "审查者", synthesizer: "�
 const PERSONA_EN = { proposer: "Proposer", reviewer: "Reviewer", synthesizer: "Synthesizer", member: "Member" };
 const PROVIDERS = ["openai", "anthropic", "gemini"];
 
+// 依据请求地址 host 派生模型名（用户没手填时兜底，适配器必须 model 字段）
+function deriveModelFromURL(baseUrl) {
+  const m = /^https?:\/\/([^/]+)/i.exec((baseUrl || "").trim());
+  const host = m ? m[1].toLowerCase().replace(/^www\./, "") : "";
+  if (host.includes("deepseek")) return "deepseek-chat";
+  if (host.includes("openrouter")) return "openai/gpt-4o-mini";
+  if (host.includes("siliconflow")) return "Qwen/Qwen2.5-72B-Instruct";
+  if (host.includes("moonshot") || host.includes("kimi")) return "moonshot-v1-8k";
+  if (host.includes("groq")) return "llama-3.3-70b-versatile";
+  return "deepseek-chat";
+}
+
 function renderModels() {
   const cfg = state.config;
   if (!cfg) return;
   const box = $("modelCards");
   box.innerHTML = "";
-  (cfg.models || []).forEach((m, idx) => {
-    box.appendChild(buildModelCard(m, idx, (cfg.hasKeys || [])[idx] === true));
+  const hasKeys = cfg.hasKeys || [];
+
+  // 表头
+  const tbl = document.createElement("table");
+  tbl.className = "model-table";
+  const thead = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  ["名称", "请求地址", "API Key", "操作"].forEach((t, i) => {
+    const th = document.createElement("th");
+    th.textContent = t;
+    th.style.flexGrow = i === 3 ? "0" : "1";
+    headRow.appendChild(th);
   });
+  thead.appendChild(headRow);
+  const tbody = document.createElement("tbody");
+  (cfg.models || []).forEach((m, idx) => {
+    tbody.appendChild(buildModelRow(m, idx, hasKeys[idx] === true));
+  });
+  tbl.append(thead, tbody);
+  box.appendChild(tbl);
+
   $("btnAddModel").disabled = cfg_modelCount() >= MAX_MODELS;
   $("modelSavedHint").textContent = "";
 }
 
-function personaSelect(val, onChange) {
-  const s = document.createElement("select");
-  for (const id of Object.keys(PERSONAS)) {
-    const o = document.createElement("option");
-    o.value = id;
-    o.textContent = L(PERSONAS[id], PERSONA_EN[id] || id);
-    if (id === val) o.selected = true;
-    s.appendChild(o);
-  }
-  s.addEventListener("change", () => onChange(s.value));
-  return s;
-}
+function buildModelRow(m, idx, hasKey) {
+  const tr = document.createElement("tr");
 
-function buildModelCard(m, idx, hasKey) {
-  const card = document.createElement("div");
-  card.className = "model-card";
-  card.dataset.idx = idx;
+  // 列 1：名称
+  const nameInput = textInput(m.name || "", (v) => { m.name = v; });
+  nameInput.placeholder = L("模型名称", "Model name");
+  const nameWrap = document.createElement("div");
+  nameWrap.className = "cell-input";
+  nameWrap.appendChild(nameInput);
+  tr.appendChild(nameWrap);
 
-  const head = document.createElement("div");
-  head.className = "mc-head";
-  const idxEl = document.createElement("span");
-  idxEl.className = "mc-idx";
-  idxEl.textContent = `#${idx + 1} ${m.name || L("未命名", "Unnamed")}`;
-  const keyBadge = document.createElement("span");
-  keyBadge.className = "badge";
-  keyBadge.textContent = hasKey ? L("Key 已配", "Key set") : L("Key 未配", "No key");
-  keyBadge.classList.toggle("ok", hasKey);
-  const delBtn = document.createElement("button");
-  delBtn.className = "ghost sm";
-  delBtn.textContent = L("移除", "Remove");
-  delBtn.disabled = cfg_modelCount() <= MIN_MODELS;   // 产品层下限 3 个
-  delBtn.title = delBtn.disabled ? L("至少保留 3 个模型", "Keep at least 3 models") : "";
-  delBtn.addEventListener("click", () => {
-    if (cfg_modelCount() <= MIN_MODELS) return;
-    state.config.models.splice(idx, 1);
-    if (Array.isArray(state.config.hasKeys)) state.config.hasKeys.splice(idx, 1);
-    renderModels();
+  // 列 2：请求地址 + 自动派生的模型名（小号可改）
+  const urlInput = textInput(m.baseUrl || "", (v) => {
+    m.baseUrl = v;
+    if (!m.model) { m.model = deriveModelFromURL(v); modelInput.value = m.model; }
+    updModelTag();
   });
-  head.append(idxEl, keyBadge, delBtn);
-  card.appendChild(head);
+  urlInput.placeholder = "https://api.example.com/v1";
+  urlInput.className = "mono-url";
+  const urlWrap = document.createElement("div");
+  urlWrap.className = "cell-input url-cell";
+  const modelInput = textInput(m.model || deriveModelFromURL(m.baseUrl), (v) => {
+    m.model = v;
+    updModelTag();
+  });
+  modelInput.placeholder = "model";
+  modelInput.className = "model-inline";
+  modelInput.title = L("模型名（留空则按请求地址自动派生）", "Model name (auto-derived from URL if empty)");
+  const modelTag = document.createElement("span");
+  modelTag.className = "model-tag";
+  modelTag.textContent = m.model || deriveModelFromURL(m.baseUrl);
+  modelTag.title = L("按请求地址自动派生，可手动覆盖", "Auto-derived from URL, editable");
+  function updModelTag() { modelTag.textContent = m.model || deriveModelFromURL(m.baseUrl); }
+  urlWrap.append(urlInput, modelTag, modelInput);
+  tr.appendChild(urlWrap);
 
-  card.appendChild(field(L("名称", "Name"), textInput(m.name, (v) => {
-    m.name = v;
-    idxEl.textContent = `#${idx + 1} ${v || L("未命名", "Unnamed")}`;
-  })));
-
-  const row1 = document.createElement("div");
-  row1.className = "field-row";
-  row1.append(
-    field("Provider", selectInput(m.provider, PROVIDERS, (v) => m.provider = v)),
-    field(L("人设", "Persona"), personaSelect(m.persona, (v) => m.persona = v)),
-  );
-  card.appendChild(row1);
-
-  card.appendChild(field(L("请求地址（BaseURL）", "Base URL"), textInput(m.baseUrl, (v) => m.baseUrl = v)));
-
-  // 模型名 + 拉取清单（GET {baseUrl}/models，免手抄）
-  const modelInput = document.createElement("input");
-  modelInput.type = "text";
-  modelInput.value = m.model || "";
-  modelInput.placeholder = "deepseek-chat";
-  modelInput.addEventListener("input", () => { m.model = modelInput.value; });
-  const listBtn = document.createElement("button");
-  listBtn.className = "ghost sm";
-  listBtn.textContent = L("拉取清单", "Fetch list");
-  listBtn.title = L("按请求地址拉取该端点支持的模型名", "List models available on this endpoint");
-  const listBox = document.createElement("div");
-  listBox.className = "mc-list";
-  const mcRow = document.createElement("div");
-  mcRow.className = "mc-row";
-  mcRow.append(field(L("模型名", "Model name"), modelInput), listBtn);
-  card.append(mcRow, listBox);
-
-
-  // 先建 Key 行：拉取清单要读这个输入框（允许先填 key 再保存）
-  const key = buildKeyRow(m, idx, hasKey, keyBadge);
-  card.appendChild(key.row);
-  attachListFetch(listBtn, m, idx, modelInput, listBox, key.keyInput);
-  return card;
-}
-
-// Key 行：输入框 / 保存 Key / 测试连通（明文只在保存那一刻过网，永不回读）
-function buildKeyRow(m, idx, hasKey, keyBadge) {
-  const row = document.createElement("div");
-  row.className = "key-row";
+  // 列 3：API Key（打码 + 显示/隐藏切换 + 保存）
+  const keyWrap = document.createElement("div");
+  keyWrap.className = "cell-input key-cell";
   const keyInput = document.createElement("input");
   keyInput.type = "password";
+  keyInput.value = "";   // 永不回读明文；placeholder 说明已保存状态
   keyInput.placeholder = hasKey
-    ? L(`已保存（${m.keyRef}），留空则不修改`, `Saved (${m.keyRef}) — leave blank to keep`)
-    : L(`填入 ${m.keyRef} 的 API Key`, `API key for ${m.keyRef}`);
-
+    ? L("已保存，留空不修改", "Saved — leave blank to keep")
+    : L("填入 API Key", "Enter API key");
+  keyInput.spellcheck = false;
+  keyInput.className = "mono-url";
+  const revealBtn = document.createElement("button");
+  revealBtn.className = "ghost sm key-reveal";
+  revealBtn.type = "button";
+  revealBtn.textContent = "👁";
+  revealBtn.title = L("显示/隐藏", "Show/hide");
+  let revealed = false;
+  revealBtn.addEventListener("click", () => {
+    revealed = !revealed;
+    keyInput.type = revealed ? "text" : "password";
+    revealBtn.textContent = revealed ? "🙈" : "👁";
+  });
   const saveKeyBtn = document.createElement("button");
   saveKeyBtn.className = "ghost sm";
-  saveKeyBtn.textContent = L("保存 Key", "Save key");
+  saveKeyBtn.textContent = L("保存", "Save");
   saveKeyBtn.addEventListener("click", async () => {
     const key = keyInput.value.trim();
     if (!key) { toast(L("Key 不能为空", "API key required"), true); return; }
@@ -420,10 +417,10 @@ function buildKeyRow(m, idx, hasKey, keyBadge) {
         body: JSON.stringify({ keyRef: m.keyRef, key }),
       });
       keyInput.value = "";
-      keyBadge.textContent = L("Key 已配", "Key set");
-      keyBadge.classList.add("ok");
+      keyInput.type = "password"; revealed = false; revealBtn.textContent = "👁";
       if (!Array.isArray(state.config.hasKeys)) state.config.hasKeys = [];
       state.config.hasKeys[idx] = true;
+      keyInput.placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
       toast(L(`Key 已保存（${r.masked}）`, `Key saved (${r.masked})`));
     } catch (err) {
       toast(L("Key 保存失败：", "Cannot save key: ") + err.message, true);
@@ -431,10 +428,15 @@ function buildKeyRow(m, idx, hasKey, keyBadge) {
       saveKeyBtn.disabled = false;
     }
   });
+  keyWrap.append(keyInput, revealBtn, saveKeyBtn);
+  tr.appendChild(keyWrap);
 
+  // 列 4：测试 + 删除
+  const actWrap = document.createElement("div");
+  actWrap.className = "cell-actions";
   const testBtn = document.createElement("button");
   testBtn.className = "ghost sm";
-  testBtn.textContent = L("测试连通", "Test");
+  testBtn.textContent = L("测试", "Test");
   testBtn.addEventListener("click", async () => {
     if (!(state.config.hasKeys || [])[idx]) {
       toast(L("先保存 Key 再测试", "Save the key first"), true);
@@ -457,59 +459,24 @@ function buildKeyRow(m, idx, hasKey, keyBadge) {
       toast(L("测试失败：", "Test failed: ") + err.message, true);
     } finally {
       testBtn.disabled = false;
-      testBtn.textContent = L("测试连通", "Test");
+      testBtn.textContent = L("测试", "Test");
     }
   });
-
-  row.append(keyInput, saveKeyBtn, testBtn);
-  return { row, keyInput };
-}
-
-// 拉取清单：GET {baseUrl}/models → 下拉选模型名（允许用未保存的 baseUrl / 刚输入的 key）
-function attachListFetch(listBtn, m, idx, modelInput, listBox, keyInput) {
-  listBtn.addEventListener("click", async () => {
-    const typedKey = keyInput.value.trim();
-    if (!(state.config.hasKeys || [])[idx] && !typedKey) {
-      toast(L("先填并保存 API Key 再拉取清单", "Save the API key before listing models"), true);
-      return;
-    }
-    listBtn.disabled = true;
-    listBtn.textContent = L("拉取中…", "Fetching…");
-    try {
-      const r = await api("/api/models/list", {
-        method: "POST",
-        body: JSON.stringify({ id: m.id, baseUrl: m.baseUrl, key: typedKey }),
-      });
-      if (!r.ok) { toast(L("拉取失败：", "Fetch failed: ") + (r.error || ""), true); return; }
-      const names = r.models || [];
-      if (!names.length) { toast(L("清单为空", "Empty list"), true); return; }
-      toast(L(`已拉取 ${r.count} 个模型`, `Fetched ${r.count} models`));
-      listBox.innerHTML = "";
-      const sel = document.createElement("select");
-      const ph = document.createElement("option");
-      ph.value = "";
-      ph.textContent = L(`选择一个模型（共 ${names.length} 个）`, `Pick a model (${names.length})`);
-      sel.appendChild(ph);
-      for (const n of names) {
-        const o = document.createElement("option");
-        o.value = n;
-        o.textContent = n;
-        if (n === m.model) o.selected = true;
-        sel.appendChild(o);
-      }
-      sel.addEventListener("change", () => {
-        if (!sel.value) return;
-        m.model = sel.value;
-        modelInput.value = sel.value;
-      });
-      listBox.appendChild(sel);
-    } catch (err) {
-      toast(L("拉取失败：", "Fetch failed: ") + err.message, true);
-    } finally {
-      listBtn.disabled = false;
-      listBtn.textContent = L("拉取清单", "Fetch list");
-    }
+  const delBtn = document.createElement("button");
+  delBtn.className = "ghost sm danger";
+  delBtn.textContent = L("删除", "Delete");
+  delBtn.disabled = cfg_modelCount() <= MIN_MODELS;
+  delBtn.title = delBtn.disabled ? L("至少保留 3 个模型", "Keep at least 3 models") : "";
+  delBtn.addEventListener("click", () => {
+    if (cfg_modelCount() <= MIN_MODELS) return;
+    state.config.models.splice(idx, 1);
+    if (Array.isArray(state.config.hasKeys)) state.config.hasKeys.splice(idx, 1);
+    renderModels();
   });
+  actWrap.append(testBtn, delBtn);
+  tr.appendChild(actWrap);
+
+  return tr;
 }
 
 function cfg_modelCount() { return state.config.models.length; }

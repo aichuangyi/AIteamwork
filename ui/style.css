@@ -470,32 +470,66 @@ select {
 }
 .check-row input { width: auto; accent-color: var(--accent); }
 
-/* 模型卡片 */
-.model-cards { display: flex; flex-direction: column; gap: 12px; }
-
-.model-card {
-  background: var(--bg-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 12px;
+/* 模型配置：三列表格（名称 | 请求地址 + 模型名 | API Key | 操作） */
+.model-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
 }
-
-.mc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-.mc-idx {
-  font-weight: 600; font-size: 13px; color: var(--text);
+.model-table th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-2);
+  white-space: nowrap;
 }
-.mc-head .badge {
-  margin-left: auto;
-  font-size: 10px; padding: 2px 8px; border-radius: 999px;
-  border: 1px solid var(--border); color: var(--muted);
+.model-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
 }
-.mc-head .badge.ok {
-  color: var(--accent-2); border-color: rgba(46,160,67,.5);
-  background: rgba(46,160,67,.12);
+.model-table tbody tr:last-child td { border-bottom: none; }
+.model-table .cell-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
-
-.key-row { display: flex; gap: 8px; align-items: center; }
-.key-row input { flex: 1 1 auto; }
+.model-table .url-cell,
+.model-table .key-cell { flex: 1 1 auto; min-width: 0; }
+.model-table input[type="text"],
+.model-table input[type="password"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.model-table .mono-url { font-family: var(--mono); font-size: 11.5px; }
+.model-table .model-inline {
+  flex: 0 0 108px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.model-table .model-tag {
+  flex: 0 1 auto;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.model-table .key-reveal { flex: 0 0 auto; }
+.model-table .cell-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+.model-table .ghost.danger { color: var(--danger); border-color: var(--danger); }
 
 /* ---------- 底部输入 ---------- */
 #composer {
@@ -612,12 +646,6 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #c9d1d9; }
 }
 .side-item.active { background: var(--bg-3); color: var(--text); border-color: var(--border-2); }
 
-/* 模型卡「模型名 + 拉取清单」一行 */
-.mc-row { display: flex; gap: 8px; align-items: flex-start; }
-.mc-row .field { flex: 1 1 auto; }
-.mc-row > button { flex: 0 0 auto; margin-top: 19px; }
-.mc-list { margin: -2px 0 10px; }
-.mc-list select { font-size: 12px; }
 
 /* 「模型」「设置」两个抽屉同宽，互斥显示 */
 #modelPanel, #settingsPanel { flex: 0 0 460px; }
