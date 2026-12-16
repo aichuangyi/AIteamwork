@@ -16,6 +16,14 @@
 ### Fixed
 - 主席失效（解析失败/校验失败/缺席）→ 该轮**不判收敛**并记 `chair_invalid`（主席是收敛的必要条件，没有裁决的「全体共识」就是橡皮图章），失效后继续下一轮而非整场失败
 - 主席轮换带来的「提出者没机会关单」死锁：主席的裁决块同样走 owner 规则，可关闭自己提出的议题
+- 安全（Origin 校验绕过）：`allowLocalOnly` 遇到无端口 Origin（如 `https://evil.example`）时 `SplitHostPort` 解析失败会跳过整个校验块并放行；改为解析失败按 host-only 解析，host 非 127.0.0.1/localhost 一律 403，端口比对只在端口存在时进行（回归测试 `TestAllowLocalOnlyOriginNoPort`）
+- 安全（配置写空）：`POST /api/config` 此前不校验 schema，malformed 请求体（如 `{}`）会把 config.json 整个写空；新增 `validateConfig`（version ≥1、mode relay/roundtable、maxRounds 1–20、timeoutSec 10–600、contextStrategy digest/full、models 2–6 且 id 非空唯一、baseUrl/model 非空），失败返回 400 不落盘
+- 模型配置：URL 派生模型名改为仅在该行模型名为空时建议，不再静默覆盖用户手改的值
+
+### Changed
+- 模型配置面板精修：删掉表格上方说明文字，面板只剩标题 → 表格 → 添加 → 保存的纯配置区（对齐 Freetoken Router 的形态）
+- 面板整页替换：打开模型/设置面板时隐藏首页大框与讨论区，抽屉撑满主区；关闭时按会话状态恢复首页
+- 同 baseUrl 告警去重：同一组重复地址只提示一次，切换主题等无关保存不再反复弹窗；模型地址变化后才会重新提示
 
 ## [0.9.0] - 快速模式四段式
 

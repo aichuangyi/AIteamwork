@@ -361,7 +361,7 @@
 - [x] **P3 格式瑕疵导出段**（`7aa9158`）：`renderRelayChanges` 增「格式瑕疵（未按机读格式作答，主席处置仅供参考）」段（模型 → note 列表，有 note 即渲染），`TestRelayMissingSectionAndUndisposed` 补导出断言；`go test ./...` 通过。
 - [x] **稳定性门禁入出包条件**（`6146aad` + `7aa9158`）：`build.bat` 全量测试连跑 5 次全绿门（`for /l` 循环 + GREEN 计数）+ `pack.bat` 注释写明出包前置四条件（语法门/稳定性门禁/版本自检/vcs 溯源）；门禁实测 5/5 绿后出包。
 - [x] **M8 设计 diff**（`3dd5acc`）：见上节六部分，已呈搭子复核 §3.2/§3.3/§4 口径（position 落盘、台账定额喂料、collectMinority 排除主席、Label 拆行、分母口径），**复核通过前不动码**。
-- [ ] **M8 设计 diff v1.3.3 修订**（本文件 §8 末条：对照表补场景三 2/3、场景二数值修正、主席下标写死 `models[(round-1) mod N]`、主席失效不判收敛）：已呈搭子复核，**口径确认前不动码**。
+- [x] **M8 设计 diff v1.3.3 修订**（`810a5c2`，本文件 §8 末条：对照表补场景三 2/3、场景二数值修正、主席下标写死 `models[(round-1) mod N]`、主席失效不判收敛）：搭子已复核并放行（「差不多就往下推进吧」），据此动码，实现见下节 M8 实现。
 
 ### M8 实现 — pi（v0.10.0 讨论双轨，按 v1.3.3 定稿口径动码）
 
@@ -375,3 +375,16 @@
 - [x] **剩余未做（诚实披露，供搭子定档）**：v1.3 §4.1 的 `evidence` 强制非空/「无旁证（纯判断）」显式值、owner 缺席转移链、reopen 三条终止（≤2 次 / 须附新证据 / 链深 ≤2 超限标 `contested`）——这三项属 §787 M8 清单但不在已复核的六部分设计 diff 内，本次未实现，避免未评审口径直接落码。
 - [x] **提交与端到端验证**：代码提交 `23738cf`（12 files, 1267+/209-）已推送 origin/main（`810a5c2..23738cf`）；`build.bat` 全绿——稳定性门禁 5/5、`dist\aiteamwork.exe` 与根目录 exe 版本自检 **0.10.0**、vcs 溯源 `23738cf2d9e18833939c7557a68b391d07bd6117`；运行时冒烟：起 exe → port=11154、`/api/config` 200（len=1124）、`/api/update/check` 200（`current=0.10.0`）、`/api/quit` 200 → 进程退出 code=0。
 - [ ] **待搭子整体验收**（四条重点 + 整体复核），通过后出 v0.10.0 包并发布；同时清 0.7.0 / 0.8.0 补签欠账。
+
+### UI 精修 + Codex 审核修复 — pi（v0.10.0 收尾）
+
+- [x] **模型面板去说明文字**（`8ebf0e5`）：删除 `ui/index.html` 表格上方 hint 段（`data-i18n="modelsHint"`）、`ui/app.js` 中英文案、`.drawer-note` CSS，面板只剩 标题 → 表格 → 添加 → 保存。
+- [x] **同 baseUrl 告警去重**（`f1f3c4c`）：用户反馈「切主题报错」实为 3 模型共用同一 baseUrl 的 dupBaseURLs 警告；`persistConfig` 增 `state.dupWarnKey`，同一组重复地址只提示一次，模型地址变化才重新提示、无重复时复位。
+- [x] **面板整页替换**（`3d6afcc`）：`showPanel` 打开面板时隐藏 `homeBox` + `board`、`stage` 加 `panel-open`；CSS `.panel-open .drawer { flex: 1 1 auto; }` 撑满主区；关闭时按会话状态恢复首页。
+- [x] **Origin 校验绕过修复**（`ca55966`，P0）：`allowLocalOnly` 遇无端口 Origin（`https://evil.example`）时 `SplitHostPort` 解析失败会跳过整个校验块放行；改为解析失败按 host-only 解析、host 非 127.0.0.1/localhost 一律 403，端口比对仅在端口存在时进行；新增回归测试 `TestAllowLocalOnlyOriginNoPort`。
+- [x] **config schema 校验**（`ca55966`，P0）：`POST /api/config` 此前 malformed 体（如 `{}`）会把 config.json 写空；新增 `validateConfig`（version ≥1 / mode / maxRounds 1–20 / timeoutSec 10–600 / contextStrategy / models 2–6 且 id 非空唯一 / baseUrl·model 非空），失败 400 不落盘。
+- [x] **模型名显式输入**（`ca55966`，P1）：模型行拆「显示名称 / API 模型名」双输入，URL 派生仅在该行模型名为空时建议，不静默覆盖用户手改值。
+- [x] **Codex 报告 triage**：报告基于 v0.9.0 快照，问题 1（`EnableRevision` 残留）/4（版本不一致）/13（Key 明文）三条不成立；README 版本字样确实过时（已改 v0.10.0），其余两个 P0 + 一个 P1 为真 bug，已修。
+- [x] **验证**：`node --check ui/app.js` exit 0、`go vet ./...` exit 0、全量 `go test ./...` **89 个顶层测试**全绿、`build.bat` 全绿（门禁 5/5、版本自检 0.10.0、vcs 溯源 `ca55966`）；运行时冒烟 port=11692 → `/api/config` GET 200（len=1125）→ 合法 POST 200 → 非法 POST（mode=bogus + 1 模型）**400** → 无端口恶意 Origin **403** → `/api/quit` 干净退出 code=0。
+- [x] **CHANGELOG 补齐**：0.10.0 节补「安全（Origin 绕过）/安全（配置写空）/模型名不覆盖」三条 Fixed + `### Changed`（面板精修 / 整页替换 / 告警去重）三条。
+- [ ] **待搭子整体验收 v0.10.0**：四条 M8 验收重点 + 本轮 UI/安全修复；通过后出包发布（本文件末条同步）。
