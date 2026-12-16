@@ -12,11 +12,15 @@ import (
 )
 
 var (
-	procMessageBoxW      = windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW")
-	procGetSystemMetrics = windows.NewLazySystemDLL("user32.dll").NewProc("GetSystemMetrics")
-	procLoadImageW       = windows.NewLazySystemDLL("user32.dll").NewProc("LoadImageW")
-	procSendMessageW     = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageW")
-	procGetModuleHandleW = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
+	procMessageBoxW        = windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW")
+	procGetSystemMetrics   = windows.NewLazySystemDLL("user32.dll").NewProc("GetSystemMetrics")
+	procLoadImageW         = windows.NewLazySystemDLL("user32.dll").NewProc("LoadImageW")
+	procSendMessageW       = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageW")
+	procGetModuleHandleW   = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
+	procSetProcessDPIAware = windows.NewLazySystemDLL("user32.dll").NewProc("SetProcessDPIAware")
+	procGetClassNameW      = windows.NewLazySystemDLL("user32.dll").NewProc("GetClassNameW")
+	procCreateSolidBrush   = windows.NewLazySystemDLL("gdi32.dll").NewProc("CreateSolidBrush")
+	procSetClassLongPtrW   = windows.NewLazySystemDLL("user32.dll").NewProc("SetClassLongPtrW")
 )
 
 // windowSize 窗口取屏幕的 88%（紧凑布局：侧栏 250px + 主区，避免大屏大量留白）
@@ -79,9 +83,43 @@ func applyAppIcon(w webview2.WebView) {
 	}
 }
 
+// applyWindowBackground 把窗口类背景刷设为当前主题底色（dark #0d1117 / light #ffffff）。
+// go-webview2 注册窗口类时 HBrBackground 留空，客户区完全交给 WebView2 控制器覆盖；
+// 一旦控制器与客户区出现 1px 级间隙（高 DPI 缩放的边缘），露出的就是系统 accent
+// 蓝色，在上/左/右各留一条蓝边。刷成主题底色后，残余间隙与界面融为一体不再刺眼。
+// 色值与 ui/style.css 的 --bg 保持一致；主题在运行时切换不重刷（间隙修复后基本不出现）。
+func applyWindowBackground(w webview2.WebView) {
+	hwnd := uintptr(w.Window())
+	if hwnd == 0 {
+		return
+	}
+	theme := "dark"
+	if cfg, err := loadConfig(); err == nil && cfg.Settings.Theme == "light" {
+		theme = "light"
+	}
+	// COLORREF 是 0x00BBGGRR：dark #0d1117 → 0x0011170D，light #ffffff → 0x00FFFFFF
+	var color uintptr
+	if theme == "light" {
+		color = 0x00FFFFFF
+	} else {
+		color = 0x0011170D
+	}
+	brush, _, _ := procCreateSolidBrush.Call(color)
+	if brush == 0 {
+		return
+	}
+	// GCLP_HBRBACKGROUND = -10（uintptr 按位取反写法）
+	procSetClassLongPtrW.Call(hwnd, ^uintptr(9), brush)
+}
+
 // runDesktop 打开 WebView2 原生窗口并阻塞到窗口关闭。
 // 返回 false 表示 WebView2 运行时不可用，调用方应回落到系统浏览器。
 func runDesktop(url string) bool {
+	// DPI 感知必须在创建任何窗口之前设置：进程默认 DPI-unaware，GetClientRect 返回
+	// 虚拟坐标，而 WebView2 控制器按物理坐标解释 → 控制器比客户区小一圈，间隙露出
+	// 系统 accent 蓝色（上/左/右蓝边）。SetProcessDPIAware 让两边坐标系一致。
+	_, _, _ = procSetProcessDPIAware.Call()
+
 	dataPath := ""
 	if cache, err := os.UserCacheDir(); err == nil {
 		dataPath = filepath.Join(cache, "AIteamwork", "WebView2")
@@ -107,6 +145,7 @@ func runDesktop(url string) bool {
 
 	w.Navigate(url)
 	applyAppIcon(w)
+	applyWindowBackground(w)
 
 	// B6：窗口模式下页面「退出」按钮（POST /api/quit → quitRequested）此前无人监听，
 	// 按钮无效。这里挂监听：收到信号后切回窗口线程终止消息循环（Terminate 内部是

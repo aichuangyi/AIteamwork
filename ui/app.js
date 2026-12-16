@@ -100,7 +100,7 @@ const I18N = {
     keyCheckTitle: "还不能开始对话",
     keyCheckGo: "确定",
     modelsTitle: "模型",
-    addModel: "＋ 添加模型", saveModels: "保存模型",
+    addModel: "＋ 添加模型",
     settingsTitle: "设置",
     secAppearance: "外观与语言", secDiscussion: "讨论", secData: "数据与关于",
     labTheme: "主题", optDark: "深色", optLight: "亮色",
@@ -138,7 +138,7 @@ const I18N = {
     keyCheckTitle: "Cannot start yet",
     keyCheckGo: "OK",
     modelsTitle: "Models",
-    addModel: "+ Add model", saveModels: "Save models",
+    addModel: "+ Add model",
     settingsTitle: "Settings",
     secAppearance: "Appearance & language", secDiscussion: "Discussion", secData: "Data & about",
     labTheme: "Theme", optDark: "Dark", optLight: "Light",
@@ -401,6 +401,7 @@ function buildModelRow(m, idx, hasKey) {
   keyInput.spellcheck = false;
   keyInput.className = "mono-url";
   state.modelKeyInputs[idx] = keyInput;
+  keyInput.addEventListener("change", () => { saveModels(); }); // 去按钮：Key 输入即自动保存
   const revealBtn = document.createElement("button");
   revealBtn.className = "ghost sm key-reveal";
   revealBtn.type = "button";
@@ -1268,7 +1269,6 @@ function bindUI() {
   // 两个入口两个面板：「模型」只管模型基础信息，「设置」管外观/语言/讨论参数
   $("btnModels").addEventListener("click", () => { showPanel("modelPanel"); renderModels(); });
   $("btnModelClose").addEventListener("click", () => showPanel(null));
-  $("btnSaveModels").addEventListener("click", saveModels);
   $("btnSettings").addEventListener("click", () => { showPanel("settingsPanel"); renderSettings(); });
   $("btnSettingsClose").addEventListener("click", () => showPanel(null));
   $("btnSaveConfig").addEventListener("click", saveConfig);
