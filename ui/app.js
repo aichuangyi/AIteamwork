@@ -257,8 +257,7 @@ function showPanel(id) {
     $("homeBox").hidden = true;
     $("board").hidden = true;
   } else {
-    showHome(!state.running && !state.viewing);
-    $("board").hidden = false;
+    showHome(!state.running && !state.viewing); // showHome 内部同步 board 显隐
   }
 }
 
@@ -268,6 +267,8 @@ function showHome(on) {
   const comp = $("composer");
   if (box) box.hidden = !on;
   if (comp) comp.hidden = on;
+  const board = $("board");
+  if (board) board.hidden = on; // 首页独占主区：空讨论区一并隐藏，不再占右侧 40px 侧条
 }
 
 /* 发布任务时的模式选择（快速=接力 / 讨论=圆桌）：卡片高亮 + 单选同步 + 修订行可见性 */
