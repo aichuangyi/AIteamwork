@@ -5,5 +5,6 @@ package main
 // M5 绿色版打包（pack.bat 出 zip + README/CHANGELOG）完成升 0.7.0，v0.8.0 加自动更新（检查 → 下载 → 替换 → 重启），
 // v0.9.0 M7 快速模式改四段式 A→B→C→A（调用 6→4，主席回归第一模型）+ 三小节机读格式 + 主席逐条处置，
 // v0.10.0 M8 讨论模式双轨（定额四块喂料 + position 字段 + 主席轮换 models[(round-1) mod N] +
-// 主席不投票档阈值 strictMajority(len(present)-1) + Label 拆两行 + drift 机械检测）。
-const Version = "0.10.0"
+// 主席不投票档阈值 strictMajority(len(present)-1) + Label 拆两行 + drift 机械检测），
+// v0.10.1 去掉两处静态「先填 Key」提示，改为点「开始」时实时校验 Key 数量 + 并行连通性测试，不足弹框并跳模型面板。
+const Version = "0.10.1"
