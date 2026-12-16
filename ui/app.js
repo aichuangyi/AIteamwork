@@ -244,11 +244,21 @@ async function quickLang(next) {
   await persistConfig(null, L("界面语言已切换", "UI language switched"));
 }
 
-// 「模型」「设置」是两个独立抽屉，同一时刻只开一个
+// 「模型」「设置」是两个独立面板，同一时刻只开一个；打开时整页替换主区
+// （首页大框 / 讨论区隐藏，面板撑满主区——纯净配置页，参考 FTR 整页替换）
 function showPanel(id) {
   ["modelPanel", "settingsPanel"].forEach((p) => { $(p).hidden = p !== id; });
   $("btnModels").classList.toggle("active", id === "modelPanel");
   $("btnSettings").classList.toggle("active", id === "settingsPanel");
+  const open = !!id;
+  $("stage").classList.toggle("panel-open", open);
+  if (open) {
+    $("homeBox").hidden = true;
+    $("board").hidden = true;
+  } else {
+    showHome(!state.running && !state.viewing);
+    $("board").hidden = false;
+  }
 }
 
 /* 首页（居中大信息框）与讨论态互斥：首页只留发布任务的框；讨论 / 回看时只留底栏 */
