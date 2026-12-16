@@ -623,7 +623,6 @@ html[data-theme="light"] .toast { box-shadow: 0 6px 24px rgba(31, 35, 40, .16); 
 html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #c9d1d9; }
 
 /* ---------- 面板抽屉补充：模型 / 设置 ---------- */
-.drawer-note { line-height: 1.6; margin-bottom: 2px; }
 .drawer-sec + .drawer-sec { border-top: 1px solid var(--border); padding-top: 14px; }
 .path-row { margin-bottom: 8px; }
 .path-row code {
