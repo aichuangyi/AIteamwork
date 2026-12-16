@@ -19,6 +19,7 @@ const state = {
   reconnects: 0, // 重连限流计数：收到新消息才清零（B4）
   columns: {},         // speakerID -> {root, nameEl, stateEl, reasonEl, bodyEl, done}
   usage: {},           // speakerID -> {prompt, completion}
+  dupWarnKey: "",      // 上次已提示的同 baseUrl 重复集合（去重，避免无关保存反复弹）
 };
 
 /* ---------- 基础工具 ---------- */
@@ -535,11 +536,19 @@ async function persistConfig(hintEl, okMsg) {
     const resp = await api("/api/config", { method: "POST", body: JSON.stringify(state.config) });
     if (hintEl) hintEl.textContent = L("已保存 ", "Saved ") + new Date().toLocaleTimeString();
     toast(okMsg);
-    // 同 baseUrl 告警（§7.4 决策 8）：重复的非本地端点提示「可能不是独立评审」
+    // 同 baseUrl 告警（§7.4 决策 8）：重复的非本地端点提示「可能不是独立评审」。
+    // 去重：同一组重复地址只提示一次（切主题/缩放等无关保存不再反复弹），
+    // 模型配置变了（重复集合变化）才重新提示。
     const dups = resp && resp.dupBaseURLs;
     if (Array.isArray(dups) && dups.length) {
-      const tpl = UI_LANG === "en" ? I18N.en.dupBaseURL : I18N.zh.dupBaseURL;
-      dups.forEach((u) => toast(tpl.replace("{url}", u), true));
+      const key = dups.join("|");
+      if (key !== state.dupWarnKey) {
+        state.dupWarnKey = key;
+        const tpl = UI_LANG === "en" ? I18N.en.dupBaseURL : I18N.zh.dupBaseURL;
+        dups.forEach((u) => toast(tpl.replace("{url}", u), true));
+      }
+    } else {
+      state.dupWarnKey = "";
     }
     return true;
   } catch (err) {
