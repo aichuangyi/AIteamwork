@@ -387,4 +387,16 @@
 - [x] **Codex 报告 triage**：报告基于 v0.9.0 快照，问题 1（`EnableRevision` 残留）/4（版本不一致）/13（Key 明文）三条不成立；README 版本字样确实过时（已改 v0.10.0），其余两个 P0 + 一个 P1 为真 bug，已修。
 - [x] **验证**：`node --check ui/app.js` exit 0、`go vet ./...` exit 0、全量 `go test ./...` **89 个顶层测试**全绿、`build.bat` 全绿（门禁 5/5、版本自检 0.10.0、vcs 溯源 `ca55966`）；运行时冒烟 port=11692 → `/api/config` GET 200（len=1125）→ 合法 POST 200 → 非法 POST（mode=bogus + 1 模型）**400** → 无端口恶意 Origin **403** → `/api/quit` 干净退出 code=0。
 - [x] **CHANGELOG 补齐**：0.10.0 节补「安全（Origin 绕过）/安全（配置写空）/模型名不覆盖」三条 Fixed + `### Changed`（面板精修 / 整页替换 / 告警去重）三条。
-- [ ] **待搭子整体验收 v0.10.0**：四条 M8 验收重点 + 本轮 UI/安全修复；通过后出包发布（本文件末条同步）。
+- [ ] **待搭子整体验收 v0.10.0**：四条 M8 验收重点 + 本轮 UI/安全修复。用户本轮指示「之前的没完成的任务继续处理」，故先出包发布（Release `484824272`），验收意见仍可照常提，按反馈出 0.10.1 或补提交。
+
+### v0.10.0 出包与发布 — pi（Release 484824272）
+
+- [x] **pack.bat CRLF 缺陷修复**（`3b42f9d`）：`pack.bat` 被编辑工具改成 LF-only（67 行全为 lone LF），cmd 解析 `for /f` 失败 → 版本号提取为空，出包名成了 `AIteamwork-v.zip`。字节级转回 CRLF（67 CRLF / 0 lone LF / 无 BOM）后版本自检通过；新增 `.gitattributes`（`*.bat text eol=crlf`）防止再次退化。
+- [x] **第一次出包失败并定位**：CRLF 修好后 pack.bat 的 `call build.bat` 被 vcs 溯源门拦下——`tracked worktree changes (staged or unstaged)`（pack.bat 未提交）。提交后再跑即全绿，说明这道门按设计工作。
+- [x] **出包**：`AIteamwork-v0.10.0.zip` **3,190,024 B**，sha256 `D4105DB3750473CD81B24583133DAF90D678A698889B56FB88DAB68D0CDE35E9`；4 条目（`aiteamwork.exe` 7,886,336 B / `aiteamwork.exe.sha256` / `CHANGELOG.md` 9,874 B / `README.md` 4,254 B）；解压实测 exe 的 SHA256 与包内声明一致、与仓库根目录 exe 一致，二进制内嵌 `0.10.0`（`0.9.0` 出现 0 次）。
+- [x] **发布 GitHub Release v0.10.0**：release id `484824272`（`v0.10.0`，正式版，非草稿/非预发布）；资产 `AIteamwork-v0.10.0.zip` id `890548130`，size 3,190,024、digest `sha256:d4105db3…e35e9` 与本地逐字节一致。
+- [x] **发布说明修正（自纠）**：首个发布说明用 PowerShell 双引号 here-string 拼装，正文里的 `` `aiteamwork.exe `` 被当成转义序列，`a` 变成 BEL（`\u0007`）。改用独立 md 文件 + `PATCH /releases/484824272` 重写说明，复核 bodyLen=888、控制字符 0、`aiteamwork.exe` 文本正常。
+- [x] **公开校验**：未认证 `releases/latest` → `tag=v0.10.0`；带随机 query 破 CDN 缓存下载实测 3,190,024 B，sha256 `d4105db3…` 与本地完全一致。
+- [x] **发布后真实回归**（起 exe → 随机端口 → `/api/quit` 同一调用内闭环）：port=9168，`GET /api/update/check` 200，`ok=true`、`info.current=0.10.0`、`info.latest=0.10.0`、`tag=v0.10.0`、`assetName=AIteamwork-v0.10.0.zip`、`assetSize=3190024`、`assetUrl` 已解析、`hasNew=false`、`canAuto=false` → 退出 code=0。（响应外层是 `{info:{...},ok:true}`，按平铺字段读会是空值，属探针写法问题不是接口缺陷。）
+- [x] **根目录运行数据清理**：先前冒烟 `POST /api/config` 在仓库根目录留下只含 A/B 假模型的 `config.json`（该目录无 `keys.dat`，非用户实跑目录；真实配置在 `dist\config.json` 3 模型 + `dist\keys.dat`）。已删除该冒烟产物，`pack.bat` 只从临时目录打包，不触碰 `dist\`。
+- [x] **已知欠账**：0.7.0 / 0.8.0 的搭子补签仍未做（本文件早前条目已记）。
