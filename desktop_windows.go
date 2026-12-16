@@ -21,6 +21,8 @@ var (
 	procGetClassNameW      = windows.NewLazySystemDLL("user32.dll").NewProc("GetClassNameW")
 	procCreateSolidBrush   = windows.NewLazySystemDLL("gdi32.dll").NewProc("CreateSolidBrush")
 	procSetClassLongPtrW   = windows.NewLazySystemDLL("user32.dll").NewProc("SetClassLongPtrW")
+	procDwmSetWindowAttribute = windows.NewLazySystemDLL("dwmap.dll").NewProc("DwmSetWindowAttribute")
+
 )
 
 // windowSize 窗口取屏幕的 88%（紧凑布局：侧栏 250px + 主区，避免大屏大量留白）
@@ -86,20 +88,27 @@ func applyAppIcon(w webview2.WebView) {
 // applyWindowBackground 把窗口类背景刷设为当前主题底色（dark #0d1117 / light #ffffff）。
 // go-webview2 注册窗口类时 HBrBackground 留空，客户区完全交给 WebView2 控制器覆盖；
 // 一旦控制器与客户区出现 1px 级间隙（高 DPI 缩放的边缘），露出的就是系统 accent
-// 蓝色，在上/左/右各留一条蓝边。刷成主题底色后，残余间隙与界面融为一体不再刺眼。
+// windowTheme 读取界面主题（dark | light），读不到时按默认 dark 处理。
+func windowTheme() string {
+	if cfg, err := loadConfig(); err == nil && cfg.Settings.Theme == "light" {
+		return "light"
+	}
+	return "dark"
+}
+
+// applyWindowBackground 把窗口类背景刷设为当前主题底色（dark #0d1117 / light #ffffff）。
+// go-webview2 注册窗口类时 HBrBackground 留空，客户区完全交给 WebView2 控制器覆盖；
+// 一旦控制器与客户区出现 1px 级间隙（高 DPI 缩放的边缘），露出的就是系统 accent
+// 蓝色。刷成主题底色后，残余间隙与界面融为一体不再刺眼。
 // 色值与 ui/style.css 的 --bg 保持一致；主题在运行时切换不重刷（间隙修复后基本不出现）。
 func applyWindowBackground(w webview2.WebView) {
 	hwnd := uintptr(w.Window())
 	if hwnd == 0 {
 		return
 	}
-	theme := "dark"
-	if cfg, err := loadConfig(); err == nil && cfg.Settings.Theme == "light" {
-		theme = "light"
-	}
 	// COLORREF 是 0x00BBGGRR：dark #0d1117 → 0x0011170D，light #ffffff → 0x00FFFFFF
 	var color uintptr
-	if theme == "light" {
+	if windowTheme() == "light" {
 		color = 0x00FFFFFF
 	} else {
 		color = 0x0011170D
@@ -110,6 +119,26 @@ func applyWindowBackground(w webview2.WebView) {
 	}
 	// GCLP_HBRBACKGROUND = -10（uintptr 按位取反写法）
 	procSetClassLongPtrW.Call(hwnd, ^uintptr(9), brush)
+}
+
+// applyWindowBorderColor 去掉 Windows 11 的 accent 蓝描边：客户区内沿有一圈
+// 系统画的 1px 蓝色边框（浅色模式下灰框+蓝线非常刺眼），用 DWMWA_BORDER_COLOR /
+// DWMWA_VISIBLE_FRAME_BORDER_COLOR 改成与页面底色一致的颜色，视觉上"融进"窗口。
+// Windows 10 或旧版本不支持这些属性，调用失败时静默保持系统默认。
+func applyWindowBorderColor(w webview2.WebView) {
+	hwnd := uintptr(w.Window())
+	if hwnd == 0 {
+		return
+	}
+	var color uintptr
+	if windowTheme() == "light" {
+		color = 0x00FFFFFF
+	} else {
+		color = 0x0011170D
+	}
+	for _, attr := range []uintptr{34, 37} { // DWMWA_BORDER_COLOR / DWMWA_VISIBLE_FRAME_BORDER_COLOR
+		_, _, _ = procDwmSetWindowAttribute.Call(hwnd, attr, uintptr(unsafe.Pointer(&color)), 4)
+	}
 }
 
 // runDesktop 打开 WebView2 原生窗口并阻塞到窗口关闭。
@@ -146,6 +175,7 @@ func runDesktop(url string) bool {
 	w.Navigate(url)
 	applyAppIcon(w)
 	applyWindowBackground(w)
+	applyWindowBorderColor(w)
 
 	// B6：窗口模式下页面「退出」按钮（POST /api/quit → quitRequested）此前无人监听，
 	// 按钮无效。这里挂监听：收到信号后切回窗口线程终止消息循环（Terminate 内部是
