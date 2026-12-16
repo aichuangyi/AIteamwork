@@ -400,3 +400,16 @@
 - [x] **发布后真实回归**（起 exe → 随机端口 → `/api/quit` 同一调用内闭环）：port=9168，`GET /api/update/check` 200，`ok=true`、`info.current=0.10.0`、`info.latest=0.10.0`、`tag=v0.10.0`、`assetName=AIteamwork-v0.10.0.zip`、`assetSize=3190024`、`assetUrl` 已解析、`hasNew=false`、`canAuto=false` → 退出 code=0。（响应外层是 `{info:{...},ok:true}`，按平铺字段读会是空值，属探针写法问题不是接口缺陷。）
 - [x] **根目录运行数据清理**：先前冒烟 `POST /api/config` 在仓库根目录留下只含 A/B 假模型的 `config.json`（该目录无 `keys.dat`，非用户实跑目录；真实配置在 `dist\config.json` 3 模型 + `dist\keys.dat`）。已删除该冒烟产物，`pack.bat` 只从临时目录打包，不触碰 `dist\`。
 - [x] **已知欠账**：0.7.0 / 0.8.0 的搭子补签仍未做（本文件早前条目已记）。
+
+### 开跑门槛：去静态提示 + 点「开始」实时校验 — pi（v0.10.1 待发）
+
+- [x] **去提示**（`b360730`）：删 `ui/index.html` 顶栏 `#topHint` 与输入框下 `emptyHint` 两处静态提示；同步删 `ui/app.js` 中英文案 `topHint`/`emptyHint` 与 `renderSettings` 里控制 `#topHint` 显隐的 4 行；删已无用的 CSS `.top-hint` / `.home-foot .hint`。
+- [x] **新门槛**（`b360730`）：点「开始」→ 先存配置 → 校验：填了 Key 的模型不足 3 个直接弹框说明；够 3 个则并行调 `/api/models/test`，通过数 <3 → 弹框列出每个失败模型（显示名称 + 后端原话）；通过数 ≥3 → 照常开跑。检查期间按钮置灰显示「检查中…」，结束后恢复原文案与可用态；`state.checking` 防重复点击。
+- [x] **弹框交互**（`b360730`）：新增 `#keyCheckModal`（复用 `.modal`/`.modal-box`/`.modal-foot`）+ `.key-check-body`（多行 pre-wrap）；「确定」→ 关弹框 + `showPanel("modelPanel")` + `renderModels()`；点遮罩 / Esc 仅关闭不跳转。
+- [x] **静态验证**：`node --check ui/app.js` exit 0；`go vet ./...` exit 0；`go test ./...` ok（顶层 89 个测试未变）。
+- [x] **重建 exe**：首次 `build.bat` 报 `could not copy to aiteamwork.exe`——仓库根目录有在跑的 `aiteamwork.exe`（pid 25188）占用文件；`Stop-Process -Name aiteamwork` 后重跑全绿：门禁 5/5、版本自检 0.10.0、vcs 溯源 `b3607304359aa8fcfb89fd6641aed819283fc647`，同时更新 `dist\aiteamwork.exe`。
+- [x] **浏览器端到端（tabbit，仓库根 exe，port=11636）**：`#topHint` 与 `[data-i18n="emptyHint"]` 均不存在；顶栏只剩 `☰`、home-foot 只剩「开始」。
+- [x] **分支一（0 个 Key）**：输入问题后 `#btnSend` 由 disabled→enabled；点击 → 弹框标题「还不能开始对话」、正文 38 字含 `API Key`；按钮文案恢复「开始」且可点；此时 `#modelPanel` 仍隐藏；点「确定」→ 弹框关闭、`#modelPanel` 显示、`#homeBox`/`#board` 隐藏、`#stage.panel-open` 生效。
+- [x] **分支二（3 个 Key 都在但都连不上）**：配 3 个 baseUrl=`http://127.0.0.1:1/v1` + 假 Key（`/api/keys` 三次均 200，`hasKeys=[true,true,true]`），点开始约 4s 后弹框：首行「至少需要 3 个测试通过的模型（当前通过 0 个），测试失败的：」+ 3 行明细（`· 提案者：Post "...": dial tcp 127.0.0.1:1: connectex: ... refused` 等）；按钮恢复「开始」，未启动讨论。
+- [x] **清理**：`/api/quit` 返回 ok、进程数 0；删除根目录冒烟产物 `config.json` / `keys.dat`（用户实跑 `dist\` 未受影响）。
+- [ ] **待用户确认是否发 v0.10.1 包**：`version.go` 仍为 0.10.0，CHANGELOG 暂记在 `[Unreleased]`。
