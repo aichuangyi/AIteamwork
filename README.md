@@ -55,7 +55,7 @@
   "models": [
     {
       "id": "model-1",
-      "name": "提案者",
+      "name": "模型 1",
       "provider": "openai",
       "baseUrl": "https://api.deepseek.com/v1",
       "model": "deepseek-chat",
