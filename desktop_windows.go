@@ -21,7 +21,7 @@ var (
 	procGetClassNameW      = windows.NewLazySystemDLL("user32.dll").NewProc("GetClassNameW")
 	procCreateSolidBrush   = windows.NewLazySystemDLL("gdi32.dll").NewProc("CreateSolidBrush")
 	procSetClassLongPtrW   = windows.NewLazySystemDLL("user32.dll").NewProc("SetClassLongPtrW")
-	procDwmSetWindowAttribute = windows.NewLazySystemDLL("dwmap.dll").NewProc("DwmSetWindowAttribute")
+	// procDwmSetWindowAttribute 移到 applyWindowBorderColor 内局部加载（dwmap.dll 可能不存在）
 
 )
 
@@ -85,9 +85,6 @@ func applyAppIcon(w webview2.WebView) {
 	}
 }
 
-// applyWindowBackground 把窗口类背景刷设为当前主题底色（dark #0d1117 / light #ffffff）。
-// go-webview2 注册窗口类时 HBrBackground 留空，客户区完全交给 WebView2 控制器覆盖；
-// 一旦控制器与客户区出现 1px 级间隙（高 DPI 缩放的边缘），露出的就是系统 accent
 // windowTheme 读取界面主题（dark | light），读不到时按默认 dark 处理。
 func windowTheme() string {
 	if cfg, err := loadConfig(); err == nil && cfg.Settings.Theme == "light" {
@@ -124,12 +121,17 @@ func applyWindowBackground(w webview2.WebView) {
 // applyWindowBorderColor 去掉 Windows 11 的 accent 蓝描边：客户区内沿有一圈
 // 系统画的 1px 蓝色边框（浅色模式下灰框+蓝线非常刺眼），用 DWMWA_BORDER_COLOR /
 // DWMWA_VISIBLE_FRAME_BORDER_COLOR 改成与页面底色一致的颜色，视觉上"融进"窗口。
-// Windows 10 或旧版本不支持这些属性，调用失败时静默保持系统默认。
+// dwmap.dll 在部分环境（如 Server Core）不存在，局部加载失败时静默跳过。
 func applyWindowBorderColor(w webview2.WebView) {
 	hwnd := uintptr(w.Window())
 	if hwnd == 0 {
 		return
 	}
+	dwm := windows.NewLazySystemDLL("dwmap.dll")
+	if err := dwm.Load(); err != nil {
+		return // dwmap.dll 不可用，静默降级
+	}
+	proc := dwm.NewProc("DwmSetWindowAttribute")
 	var color uintptr
 	if windowTheme() == "light" {
 		color = 0x00FFFFFF
@@ -137,7 +139,7 @@ func applyWindowBorderColor(w webview2.WebView) {
 		color = 0x0011170D
 	}
 	for _, attr := range []uintptr{34, 37} { // DWMWA_BORDER_COLOR / DWMWA_VISIBLE_FRAME_BORDER_COLOR
-		_, _, _ = procDwmSetWindowAttribute.Call(hwnd, attr, uintptr(unsafe.Pointer(&color)), 4)
+		_, _, _ = proc.Call(hwnd, attr, uintptr(unsafe.Pointer(&color)), 4)
 	}
 }
 
