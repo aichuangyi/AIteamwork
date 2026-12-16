@@ -1,0 +1,3 @@
+# Windows 批处理必须 CRLF：LF-only 的 .bat 会让 cmd 的 for /f 与括号块解析出错
+# （曾实测：pack.bat 变 LF-only 后版本号提取为空，出包名成了 AIteamwork-v.zip）
+*.bat text eol=crlf
