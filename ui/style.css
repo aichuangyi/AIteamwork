@@ -134,7 +134,7 @@ body {
 .tq.active { color: var(--accent); background: var(--bg-3); border-color: var(--border-2); }
 
 /* ---------- 回看历史会话（只读） ---------- */
-.history { display: block; max-width: 1000px; }
+.history { display: block; }
 .history .h-head {
   display: flex; flex-direction: column; gap: 6px;
   margin-bottom: 14px; padding: 12px 14px;
@@ -196,8 +196,9 @@ button { font-family: inherit; }
 }
 
 /* ---------- 首页：整个页面居中的大信息框（发布任务：提问 + 选模式） ---------- */
+/* ---------- 首页：撑满右侧主区的大信息框（发布任务：提问 + 选模式） ---------- */
 #homeBox.home-box {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   align-self: stretch;
   min-height: 0;
   display: flex;
@@ -206,9 +207,7 @@ button { font-family: inherit; }
   justify-content: center;
   gap: 14px;
   width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 26px 24px 22px;
+  padding: 26px 28px 22px;
   background: var(--bg-2);
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -636,8 +635,8 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #c9d1d9; }
 .side-item.active { background: var(--bg-3); color: var(--text); border-color: var(--border-2); }
 
 
-/* 「模型」「设置」两个抽屉同宽，互斥显示 */
-#modelPanel, #settingsPanel { flex: 0 0 460px; }
+/* 「模型」「设置」两个抽屉：打开时撑满整个右侧主区（首页/讨论区已隐藏 → 纯净配置页） */
+#modelPanel, #settingsPanel { flex: 1 1 auto; min-width: 0; }
 
 /* ---- 自动更新弹框（z-index 200，高于 toast 的 100）---- */
 .modal {
