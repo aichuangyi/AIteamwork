@@ -401,7 +401,7 @@
 - [x] **根目录运行数据清理**：先前冒烟 `POST /api/config` 在仓库根目录留下只含 A/B 假模型的 `config.json`（该目录无 `keys.dat`，非用户实跑目录；真实配置在 `dist\config.json` 3 模型 + `dist\keys.dat`）。已删除该冒烟产物，`pack.bat` 只从临时目录打包，不触碰 `dist\`。
 - [x] **已知欠账**：0.7.0 / 0.8.0 的搭子补签仍未做（本文件早前条目已记）。
 
-### 开跑门槛：去静态提示 + 点「开始」实时校验 — pi（v0.10.1 待发）
+### 开跑门槛：去静态提示 + 点「开始」实时校验 — pi（v0.10.1 已发布，Release 485508871）
 
 - [x] **去提示**（`b360730`）：删 `ui/index.html` 顶栏 `#topHint` 与输入框下 `emptyHint` 两处静态提示；同步删 `ui/app.js` 中英文案 `topHint`/`emptyHint` 与 `renderSettings` 里控制 `#topHint` 显隐的 4 行；删已无用的 CSS `.top-hint` / `.home-foot .hint`。
 - [x] **新门槛**（`b360730`）：点「开始」→ 先存配置 → 校验：填了 Key 的模型不足 3 个直接弹框说明；够 3 个则并行调 `/api/models/test`，通过数 <3 → 弹框列出每个失败模型（显示名称 + 后端原话）；通过数 ≥3 → 照常开跑。检查期间按钮置灰显示「检查中…」，结束后恢复原文案与可用态；`state.checking` 防重复点击。
@@ -412,4 +412,9 @@
 - [x] **分支一（0 个 Key）**：输入问题后 `#btnSend` 由 disabled→enabled；点击 → 弹框标题「还不能开始对话」、正文 38 字含 `API Key`；按钮文案恢复「开始」且可点；此时 `#modelPanel` 仍隐藏；点「确定」→ 弹框关闭、`#modelPanel` 显示、`#homeBox`/`#board` 隐藏、`#stage.panel-open` 生效。
 - [x] **分支二（3 个 Key 都在但都连不上）**：配 3 个 baseUrl=`http://127.0.0.1:1/v1` + 假 Key（`/api/keys` 三次均 200，`hasKeys=[true,true,true]`），点开始约 4s 后弹框：首行「至少需要 3 个测试通过的模型（当前通过 0 个），测试失败的：」+ 3 行明细（`· 提案者：Post "...": dial tcp 127.0.0.1:1: connectex: ... refused` 等）；按钮恢复「开始」，未启动讨论。
 - [x] **清理**：`/api/quit` 返回 ok、进程数 0；删除根目录冒烟产物 `config.json` / `keys.dat`（用户实跑 `dist\` 未受影响）。
-- [ ] **待用户确认是否发 v0.10.1 包**：`version.go` 仍为 0.10.0，CHANGELOG 暂记在 `[Unreleased]`。
+- [x] **v0.10.1 升版**：`version.go` → `0.10.1`（注释补一行改动摘要）；`CHANGELOG.md` `[Unreleased]` → `[0.10.1] - 开跑门槛`；`README.md` 压缩包名改 `AIteamwork-v0.10.1.zip`、第 6 步按钮名「发送」→「开始」（并注明此时会实时校验）；提交 `ac2c662` 已推送 origin/main（`d1fd33b..ac2c662`）。
+- [x] **v0.10.1 出包**：`pack.bat` 全绿（稳定性门禁 5/5、版本自检 0.10.1、vcs 溯源 `ac2c6628f1ab0f1931c34f0358699bd2247623f4`）→ `AIteamwork-v0.10.1.zip` **3,191,133 B**，sha256 `7845174BA7A47F8D7067A9AAB7BFBC34A517CF835E3767C9FFB0B3D62B9F114C`；4 条目（`aiteamwork.exe` 7,889,408 B / `aiteamwork.exe.sha256` 66 B / `CHANGELOG.md` 10,489 B / `README.md` 4,304 B）；解压实测 exe SHA256 `B5E646EF8D09CDEBC1CE4393782CEBBB511FEB5616580455141710ECE42CA90C` 与包内 `.sha256` 声明一致，且与仓库根 exe、`dist\aiteamwork.exe` 三者一致。
+- [x] **发布 GitHub Release v0.10.1**：release id `485508871`（tag `v0.10.1`，title「AIteamwork v0.10.1 - 开跑门槛」，非草稿/非预发布）；资产 `AIteamwork-v0.10.1.zip` id `892628217`，size 3,191,133、digest `sha256:7845174b…f114c` 与本地逐字节一致。发布说明（807 字）写明改动：去两处静态提示 / 点「开始」实时校验 Key 数量 + 并行 `/api/models/test` 通过 ≥3 才开跑 / 失败弹框明细（缺 Key 数 或 逐条失败原因）/ 「确定」跳模型面板（遮罩与 Esc 只关弹框）/ 检查中按钮态「检查中…」不缓存结果 / 升级说明与下载校验。
+- [x] **公开校验**：未认证 `releases/latest`（带随机 query 破缓存）→ `tag=v0.10.1`、`name=AIteamwork v0.10.1 - 开跑门槛`、`draft=false`、`prerelease=false`、body 首行「### 开跑门槛：去掉静态提示，点「开始」实时校验」；带随机 query 下载实测 3,191,133 B，sha256 与本地一致。
+- [x] **发布后真实回归**（zip 解压到 `%TEMP%\ait-smoke-101` 运行，不污染仓库与 `dist\`）：port=14067，`GET /api/config` 200（len=1152），`GET /api/update/check` 200、`ok=true`、`info.current=0.10.1`、`info.latest=0.10.1`、`tag=v0.10.1`、`assetName=AIteamwork-v0.10.1.zip`、`assetSize=3191133`、`hasNew=false`、`canAuto=false` → `POST /api/quit` 200，进程退出 code=0。
+- [ ] **待搭子整体验收 v0.10.1**：验收重点 = 两处静态提示是否彻底消失、门槛两条分支（缺 Key / 测试失败）文案与跳转、检查中按钮态；0.7.0 / 0.8.0 补签欠账仍挂账。
