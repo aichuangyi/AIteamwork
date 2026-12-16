@@ -502,6 +502,7 @@ select {
   vertical-align: middle;
   min-width: 0;
 }
+.name-wrap { display: flex; flex-direction: column; gap: 5px; }
 .model-table tbody tr:last-child td { border-bottom: none; }
 .model-table input[type="text"],
 .model-table input[type="password"] {

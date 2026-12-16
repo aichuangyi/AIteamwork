@@ -61,6 +61,11 @@ func newMux(port int) *http.ServeMux {
 					cfg.Models[i].KeyRef = cfg.Models[i].ID
 				}
 			}
+			// 保存前 schema 校验（Codex 审核 P0）：malformed 请求体不得写空配置
+			if err := validateConfig(&cfg); err != nil {
+				http.Error(w, "配置校验失败: "+err.Error(), http.StatusBadRequest)
+				return
+			}
 			if err := saveConfig(&cfg); err != nil {
 				writeJSON(w, map[string]any{"error": err.Error()})
 				return
@@ -735,17 +740,23 @@ func allowLocalOnly(w http.ResponseWriter, r *http.Request, port int) bool {
 	}
 	origin := r.Header.Get("Origin")
 	if origin != "" {
+		// Origin 必须同源（127.0.0.1:<本端口> / localhost:<本端口>）。
+		// 注意：SplitHostPort 对无端口的 Origin（如 https://evil.example）会解析失败，
+		// 此时不能跳过校验——按 host-only 解析，host 非本机照样拒。
 		u := strings.TrimPrefix(strings.TrimPrefix(origin, "http://"), "https://")
-		if ohost, oport, err := net.SplitHostPort(u); err == nil {
-			if ohost != "127.0.0.1" && ohost != "localhost" {
-				http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
-				return false
-			}
-			// Origin 端口必须与本端口一致：只校验主机名会让 127.0.0.1:其他端口的页面蒙混过关
-			if oport != strconv.Itoa(port) {
-				http.Error(w, "forbidden: origin port mismatch", http.StatusForbidden)
-				return false
-			}
+		ohost, oport, err := net.SplitHostPort(u)
+		if err != nil {
+			ohost = u
+			oport = ""
+		}
+		if ohost != "127.0.0.1" && ohost != "localhost" {
+			http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
+			return false
+		}
+		// Origin 端口必须与本端口一致：只校验主机名会让 127.0.0.1:其他端口的页面蒙混过关
+		if oport != "" && oport != strconv.Itoa(port) {
+			http.Error(w, "forbidden: origin port mismatch", http.StatusForbidden)
+			return false
 		}
 	}
 	return true

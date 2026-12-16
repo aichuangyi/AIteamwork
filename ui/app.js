@@ -326,7 +326,7 @@ function renderModels() {
   const hasKeys = cfg.hasKeys || [];
   state.modelKeyInputs = [];
 
-  // 表格：colgroup 固定列宽（名称 / 请求地址 / API Key / 操作），套卡片成整体
+  // 表格：colgroup 固定列宽（名称/模型名 / 请求地址 / API Key / 操作），套卡片成整体
   const tbl = document.createElement("table");
   tbl.className = "model-table";
   const colgroup = document.createElement("colgroup");
@@ -338,7 +338,7 @@ function renderModels() {
   tbl.appendChild(colgroup);
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  ["名称", "请求地址", "API Key", "操作"].forEach((t) => {
+  ["名称 / 模型名", "请求地址", "API Key", "操作"].forEach((t) => {
     const th = document.createElement("th");
     th.textContent = t;
     headRow.appendChild(th);
@@ -362,22 +362,28 @@ function renderModels() {
 function buildModelRow(m, idx, hasKey) {
   const tr = document.createElement("tr");
 
-  // 列 1：名称
+  // 列 1：显示名称 + API 模型名（模型名显式可改；改地址时只在为空时建议派生值，不静默覆盖）
   const nameInput = textInput(m.name || "", (v) => { m.name = v; });
-  nameInput.placeholder = L("模型名称", "Model name");
+  nameInput.placeholder = L("显示名称", "Display name");
+  const modelInput = textInput(m.model || "", (v) => { m.model = v; });
+  modelInput.placeholder = L("API 模型名", "API model name");
+  modelInput.className = "mono-url";
   const tdName = document.createElement("td");
   tdName.className = "c-name";
-  tdName.appendChild(nameInput);
+  const nameWrap = document.createElement("div");
+  nameWrap.className = "name-wrap";
+  nameWrap.append(nameInput, modelInput);
+  tdName.appendChild(nameWrap);
   tr.appendChild(tdName);
 
-  // 列 2：请求地址（模型名按地址自动派生，适配器必填 model 字段）
+  // 列 2：请求地址（模型名为空时按地址建议派生值；已填则不覆盖）
   const urlInput = textInput(m.baseUrl || "", (v) => {
     m.baseUrl = v;
-    m.model = deriveModelFromURL(v);
+    if (!m.model) m.model = deriveModelFromURL(v);
   });
   urlInput.placeholder = "https://api.example.com/v1";
   urlInput.className = "mono-url";
-  urlInput.title = L("模型名按请求地址自动派生", "Model name is auto-derived from the URL");
+  urlInput.title = L("模型名为空时按地址自动建议；已填则不覆盖", "Model name suggested from URL only when empty");
   const tdUrl = document.createElement("td");
   tdUrl.className = "c-url";
   tdUrl.appendChild(urlInput);

@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -157,6 +159,48 @@ func loadModelNames() map[string]string {
 		names[m.ID] = m.Name
 	}
 	return names
+}
+
+// validateConfig 保存前 schema 校验（Codex 审核 P0）：malformed 请求体（如 `{}`）
+// 不得把 config.json 写空。校验失败返回错误，调用方 400 不写盘。
+// 宽松点：老配置缺字段按默认兜底（mode 空 = relay），只拒明显非法的值。
+func validateConfig(cfg *AppConfig) error {
+	if cfg.Version < 1 {
+		return errors.New("version 必须 >= 1")
+	}
+	if cfg.Settings.Mode != "" && cfg.Settings.Mode != "relay" && cfg.Settings.Mode != "roundtable" {
+		return errors.New("settings.mode 只能是 relay / roundtable")
+	}
+	if cfg.Settings.MaxRounds < 1 || cfg.Settings.MaxRounds > 20 {
+		return errors.New("settings.maxRounds 超出范围（1–20）")
+	}
+	if cfg.Settings.TimeoutSec < 10 || cfg.Settings.TimeoutSec > 600 {
+		return errors.New("settings.timeoutSec 超出范围（10–600）")
+	}
+	if cfg.Settings.ContextStrategy != "" &&
+		cfg.Settings.ContextStrategy != "digest" && cfg.Settings.ContextStrategy != "full" {
+		return errors.New("settings.contextStrategy 只能是 digest / full")
+	}
+	if len(cfg.Models) < 2 || len(cfg.Models) > 6 {
+		return errors.New("models 必须是 2–6 个（产品层至少 3 个由 UI 把关）")
+	}
+	seen := map[string]bool{}
+	for i, m := range cfg.Models {
+		if m.ID == "" {
+			return fmt.Errorf("models[%d].id 不能为空", i)
+		}
+		if seen[m.ID] {
+			return fmt.Errorf("models[%d].id 重复：%s", i, m.ID)
+		}
+		seen[m.ID] = true
+		if strings.TrimSpace(m.BaseURL) == "" {
+			return fmt.Errorf("models[%d].baseUrl 不能为空", i)
+		}
+		if strings.TrimSpace(m.Model) == "" {
+			return fmt.Errorf("models[%d].model 不能为空", i)
+		}
+	}
+	return nil
 }
 
 // isLocalBaseURL：127.0.0.1 / localhost / ::1 豁免（本地网关复用是正当用法，§7.5）。

@@ -92,6 +92,21 @@ func TestAllowLocalOnlySameOriginPort(t *testing.T) {
 	}
 }
 
+// Codex 审核 P0：无端口的恶意 Origin（https://evil.example）SplitHostPort 解析失败，
+// 旧实现跳过整个校验块放行；修复后按 host-only 解析照样拒。
+func TestAllowLocalOnlyOriginNoPort(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8237/api/config", nil)
+	req.Host = "127.0.0.1:8237"
+	req.Header.Set("Origin", "https://evil.example")
+	w := httptest.NewRecorder()
+	if allowLocalOnly(w, req, 8237) {
+		t.Fatal("allowLocalOnly 应拒绝无端口的外部 Origin")
+	}
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", w.Code)
+	}
+}
+
 // M2：POST /api/export 路由级验证——paste 剥锚点、full 保全文（也剥锚点）、
 // 双文件落盘、路径穿越与不存在会话均被拒。
 func TestExportRoute(t *testing.T) {

@@ -4,7 +4,7 @@
 
 ## 快速开始
 
-1. **解压** `AIteamwork-v0.7.0.zip` 到任意目录
+1. **解压** `AIteamwork-v0.10.0.zip` 到任意目录
 2. **双击** `aiteamwork.exe`
 3. 首次运行自动生成 `config.json` 模板
 4. 打开界面 → 点「◇ 模型」→ 为每个模型填写 **请求地址（BaseURL）**、**模型名**、**API Key**
