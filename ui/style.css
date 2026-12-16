@@ -118,7 +118,6 @@ body {
   font-size: 12.5px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.top-hint { font-size: 11px; color: var(--muted); }
 
 /* ---------- 快捷入口：版本 / 亮暗 / 中英（侧栏底部 + 设置面板，与 FTR side-foot 同款） ---------- */
 .ver-row { display: flex; align-items: center; gap: 6px; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border); }
@@ -285,7 +284,6 @@ button { font-family: inherit; }
   width: 100%;
   margin-top: 2px;
 }
-.home-foot .hint { font-size: 12px; color: var(--muted); }
 .home-foot #btnSend { margin-left: auto; }
 
 /* 底栏停止行（运行中显示） */
@@ -683,3 +681,13 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #c9d1d9; }
 }
 .upd-notes:empty { display: none; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; }
+/* 开跑门槛弹框：多行说明（缺哪些 Key / 哪些模型测试失败及原因） */
+.key-check-body {
+  margin: 0;
+  max-height: 42vh;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

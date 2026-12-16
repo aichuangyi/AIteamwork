@@ -74,7 +74,6 @@
       <button class="ghost icon" id="btnSidebar" title="折叠 / 展开侧栏">☰</button>
       <div class="session-title" id="sessionTitle" hidden></div>
       <div class="spacer"></div>
-      <span class="top-hint" id="topHint" data-i18n="topHint">先在「模型」面板填好至少 3 个模型的 API Key</span>
     </header>
 
     <main id="stage">
@@ -123,7 +122,6 @@
           </label>
         </div>
         <div class="home-foot">
-          <span class="hint" data-i18n="emptyHint">先在「模型」面板填好至少 3 个模型的 API Key，然后在此提问</span>
           <button class="primary" id="btnSend" disabled data-i18n="send">开始</button>
         </div>
       </div>
@@ -272,6 +270,15 @@
     <div class="modal-foot">
       <button class="ghost" id="btnUpdLater" data-i18n="updLater">稍后（下次启动自动更新）</button>
       <button class="primary" id="btnUpdNow" data-i18n="updNow">立即升级</button>
+    </div>
+  </div>
+</div>
+<div id="keyCheckModal" class="modal" hidden>
+  <div class="modal-box">
+    <h3 data-i18n="keyCheckTitle">还不能开始对话</h3>
+    <p class="key-check-body" id="keyCheckBody"></p>
+    <div class="modal-foot">
+      <button class="primary" id="btnKeyCheckGo" data-i18n="keyCheckGo">确定</button>
     </div>
   </div>
 </div>

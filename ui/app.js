@@ -9,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   config: null,        // {version, settings, models, hasKeys}
   running: false,
+  checking: false,     // 点「开始」后正在做开跑门槛检查（Key 数量 + 连通性测试）
   mode: "relay",       // 当前讨论模式：relay 接力 / roundtable 圆桌
   es: null,            // EventSource
   sessionId: null,
@@ -95,9 +96,9 @@ const I18N = {
     quickDesc: "几个人依次发表意见，最后一位汇总。",
     discTitle: "讨论", discMeta: "圆桌 · 辩到共识",
     discDesc: "先各自盲答，再互相辩论，直到没有异议；如果没有达成共识，会明确告诉你还差哪些意见。",
-    topHint: "先在「模型」面板填好至少 3 个模型的 API Key",
     emptyTitle: "提出一个问题，多个模型轮流讨论直到共识",
-    emptyHint: "先在「模型」面板填好至少 3 个模型的 API Key，然后在此提问",
+    keyCheckTitle: "还不能开始对话",
+    keyCheckGo: "确定",
     modelsTitle: "模型",
     addModel: "＋ 添加模型", saveModels: "保存模型",
     settingsTitle: "设置",
@@ -133,9 +134,9 @@ const I18N = {
     quickDesc: "Models speak in turn; the last one summarizes.",
     discTitle: "Discussion", discMeta: "Roundtable · to consensus",
     discDesc: "Blind first answers, then debate until no objections; if no consensus, you'll be told exactly which views are still open.",
-    topHint: "Fill API keys for at least 3 models in the Models panel first",
     emptyTitle: "Ask a question — the models debate until they agree",
-    emptyHint: "Fill API keys for at least 3 models in the Models panel, then ask here",
+    keyCheckTitle: "Cannot start yet",
+    keyCheckGo: "OK",
     modelsTitle: "Models",
     addModel: "+ Add model", saveModels: "Save models",
     settingsTitle: "Settings",
@@ -524,10 +525,6 @@ function renderSettings() {
   $("dataDirPath").textContent = cfg.dataDir || "—";
   $("aboutVer").textContent = "AIteamwork v" + (window.AITEAMWORK_VERSION || "");
   $("cfgSavedHint").textContent = "";
-  // 顶栏提示只在「可用 Key 不够 3 个」时出现（能开跑就收起，省一行噪声）
-  const readyKeys = (cfg.hasKeys || []).filter(Boolean).length;
-  const hint = $("topHint");
-  if (hint) hint.hidden = readyKeys >= MIN_MODELS;
 }
 
 // 「设置」面板 → state.config.settings（「保存设置」与开跑前都会先调一次）
@@ -634,12 +631,63 @@ function addModel() {
   renderModels();
 }
 
+/* ---------- 开跑门槛：点「开始」时检查至少 3 个模型填了 Key 且都测试连通 ---------- */
+
+// 门槛弹框：说明为什么还不能开始；「确定」跳到模型配置面板
+function showKeyCheckModal(msg) {
+  $("keyCheckBody").textContent = msg;
+  $("keyCheckModal").hidden = false;
+  const go = $("btnKeyCheckGo");
+  if (go) go.focus();
+}
+function hideKeyCheckModal() {
+  $("keyCheckModal").hidden = true;
+}
+
+// 单个模型连通性测试：返回 {m, ok, error}
+async function testModelConn(m) {
+  try {
+    const r = await api("/api/models/test", { method: "POST", body: JSON.stringify({ id: m.id }) });
+    if (r && r.ok) return { m, ok: true };
+    return { m, ok: false, error: (r && r.error) || L("未知错误", "unknown error") };
+  } catch (err) {
+    return { m, ok: false, error: (err && err.message) || String(err) };
+  }
+}
+
+// 返回 null = 可以开跑；否则返回给弹框用的多行说明
+async function checkReadyToStart() {
+  const cfg = state.config || {};
+  const models = cfg.models || [];
+  const hasKeys = cfg.hasKeys || [];
+  const ready = models.filter((m, i) => hasKeys[i] === true);
+  if (ready.length < MIN_MODELS) {
+    return L(
+      `先在「模型」面板填好至少 ${MIN_MODELS} 个模型的 API Key（当前只有 ${ready.length} 个）。`,
+      `Fill API keys for at least ${MIN_MODELS} models in the Models panel (${ready.length} filled so far).`
+    );
+  }
+  const results = await Promise.all(ready.map(testModelConn));
+  const okCount = results.filter((r) => r.ok).length;
+  if (okCount >= MIN_MODELS) return null;
+  const lines = [
+    L(
+      `至少需要 ${MIN_MODELS} 个测试通过的模型（当前通过 ${okCount} 个），测试失败的：`,
+      `At least ${MIN_MODELS} models must pass the connection test (${okCount} passed). Failed:`
+    ),
+  ];
+  results
+    .filter((r) => !r.ok)
+    .forEach((r) => lines.push(`· ${r.m.name || r.m.id}：${r.error}`));
+  return lines.join("\n");
+}
+
 /* ---------- 接力运行：SSE 三栏渲染 ---------- */
 
 async function startDebate() {
   const question = $("question").value.trim();
   if (!question) return;
-  if (state.running) return;
+  if (state.running || state.checking) return;
 
   // 本地先保存配置，保证服务端用的是最新设置（设置面板当前值 → config.json）
   syncSettingsFromUI();
@@ -647,6 +695,28 @@ async function startDebate() {
     await api("/api/config", { method: "POST", body: JSON.stringify(state.config) });
   } catch (err) {
     toast("配置保存失败：" + err.message, true);
+    return;
+  }
+
+  // 开跑前门槛（取代旧的静态「先填 Key」提示）：至少 3 个模型填了 Key 且测试连通；
+  // 不满足则弹框说明明细，「确定」跳模型配置面板
+  const btn = $("btnSend");
+  const oldLabel = btn.textContent;
+  state.checking = true;
+  btn.disabled = true;
+  btn.textContent = L("检查中…", "Checking…");
+  let gateMsg = null;
+  try {
+    gateMsg = await checkReadyToStart();
+  } catch (err) {
+    gateMsg = L("检查失败：", "Check failed: ") + ((err && err.message) || String(err));
+  } finally {
+    state.checking = false;
+    btn.textContent = oldLabel;
+    btn.disabled = $("question").value.trim().length === 0 || state.running;
+  }
+  if (gateMsg) {
+    showKeyCheckModal(gateMsg);
     return;
   }
 
@@ -1248,6 +1318,18 @@ function bindUI() {
     }
   });
   $("btnSend").addEventListener("click", startDebate);
+  // 门槛弹框：「确定」跳模型配置面板；点遮罩 / Esc 只关弹框
+  $("btnKeyCheckGo").addEventListener("click", () => {
+    hideKeyCheckModal();
+    showPanel("modelPanel");
+    renderModels();
+  });
+  $("keyCheckModal").addEventListener("click", (e) => {
+    if (e.target === $("keyCheckModal")) hideKeyCheckModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("keyCheckModal").hidden) hideKeyCheckModal();
+  });
   $("btnCheckUpdate").addEventListener("click", () => checkUpdate(false));
   $("btnUpdLater").addEventListener("click", doUpdateLater);
   $("btnUpdNow").addEventListener("click", doUpdateNow);
