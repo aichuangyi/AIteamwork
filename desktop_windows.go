@@ -27,7 +27,7 @@ var (
 
 // windowSize 窗口取屏幕的 88%（紧凑布局：侧栏 250px + 主区，避免大屏大量留白）
 func windowSize() (uint, uint) {
-	w, h := 1120, 740
+	w, h := 1280, 800
 	if sw, _, _ := procGetSystemMetrics.Call(0); sw > 0 {
 		if int(sw)*88/100 < w {
 			w = int(sw) * 88 / 100
@@ -38,11 +38,11 @@ func windowSize() (uint, uint) {
 			h = int(sh) * 88 / 100
 		}
 	}
-	if w < 980 {
-		w = 980
+	if w < 1100 {
+		w = 1100
 	}
-	if h < 620 {
-		h = 620
+	if h < 680 {
+		h = 680
 	}
 	return uint(w), uint(h)
 }

@@ -40,7 +40,7 @@ body {
 
 /* ---------- 左侧栏：品牌 / 新建对话 / 最近会话 / 设置、退出 ---------- */
 #sidebar {
-  flex: 0 0 250px;
+  flex: 0 0 200px;
   display: flex;
   flex-direction: column;
   background: var(--bg-2);
@@ -428,7 +428,7 @@ button { font-family: inherit; }
 
 .drawer-foot {
   flex: 0 0 auto;
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  display: flex; align-items: center; justify-content: center; gap: 12px;
   padding: 10px 16px;
   border-top: 1px solid var(--border);
   background: var(--bg-2);
@@ -440,9 +440,9 @@ button { font-family: inherit; }
 .field-lab { font-size: 11px; color: var(--muted); }
 
 .field-row {
-  display: flex; gap: 10px;
+  display: flex; flex-wrap: wrap; gap: 8px 12px;
 }
-.field-row .field { flex: 1 1 0; }
+.field-row .field { flex: 0 0 auto; min-width: 140px; }
 
 input[type="text"], input[type="number"], input[type="password"], select, textarea {
   background: var(--bg-3);

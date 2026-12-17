@@ -112,9 +112,9 @@ const I18N = {
     labLang: "模型发言语言",
     btnOpenAppDir: "打开配置目录", btnOpenSessionsDir: "打开会话目录",
     dataHint: "绿色版：配置、Key、会话全部在 exe 同级目录，不写注册表、不写系统目录。",
-    secUpdate: "更新", labAutoUpdate: "启动时自动检查新版本", btnCheckUpdate: "检查新版本",
+    secUpdate: "更新", labAutoUpdate: "启动时自动检查新版本", btnCheckUpdate: "检查新版本", btnDoUpdate: "点击更新",
     updTitle: "发现新版本", updLater: "稍后（下次启动自动更新）", updNow: "立即升级",
-    updChecking: "正在检查…", updLatest: "已是最新版本", updFail: "检查失败：",
+    updChecking: "正在检查…", updLatest: "已是最新版本", updHasNew: "有版本可以更新（当前 v{c}，最新 v{l}）", updFail: "检查失败：",
     updDownloading: "正在下载新版本…", updApplying: "正在重启并安装…",
     updPending: "新版本 v{v} 已下载，下次启动自动更新",
     updManual: "此版本未附带自动更新包，请到发布页手动下载",
@@ -151,9 +151,9 @@ const I18N = {
     btnOpenAppDir: "Open config folder", btnOpenSessionsDir: "Open sessions folder",
     dataHint: "Portable build: config, keys and sessions live next to the exe — no registry, no system folders.",
     secUpdate: "Updates", labAutoUpdate: "Check for updates at startup",
-    btnCheckUpdate: "Check for updates",
+    btnCheckUpdate: "Check for updates", btnDoUpdate: "Update now",
     updTitle: "New version available", updLater: "Later (install on next launch)", updNow: "Update now",
-    updChecking: "Checking…", updLatest: "You're on the latest version", updFail: "Check failed: ",
+    updChecking: "Checking…", updLatest: "You're on the latest version", updHasNew: "A new version is available (current v{c}, latest v{l})", updFail: "Check failed: ",
     updDownloading: "Downloading…", updApplying: "Restarting to install…",
     updPending: "v{v} downloaded — installs on next launch",
     updManual: "This release has no auto-update package — download it from the release page",
@@ -428,6 +428,7 @@ function buildModelRow(m, idx, hasKey) {
   fetchBtn.addEventListener("click", async () => {
     // 先把当前行填的 Key 存盘（拉取需要已保存的 Key 或请求体里的 Key）
     const keyVal = (keyInput.value || "").trim();
+    let keySaved = false;
     if (keyVal) {
       try {
         const r = await api("/api/keys", {
@@ -435,8 +436,7 @@ function buildModelRow(m, idx, hasKey) {
           body: JSON.stringify({ keyRef: m.keyRef, key: keyVal }),
         });
         if (r && r.ok) {
-          keyInput.value = "";
-          keyInput.placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
+          keySaved = true;
           if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[idx] = true;
         }
       } catch (e) { /* 忽略：拉取时也会尝试用请求体里的 Key */ }
@@ -453,6 +453,11 @@ function buildModelRow(m, idx, hasKey) {
         }),
       });
       if (r.ok && r.models && r.models.length) {
+        // 拉取成功后才清空 Key 输入框
+        if (keySaved) {
+          keyInput.value = "";
+          keyInput.placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
+        }
         showModelDropdown(modelWrap, modelInput, r.models, m);
       } else {
         toast(L("拉取失败：", "Fetch failed: ") + (r.error || L("无模型", "no models")), true);
@@ -479,6 +484,7 @@ function buildModelRow(m, idx, hasKey) {
   testBtn.addEventListener("click", async () => {
     // 先把当前行填的 Key 存盘（修复：点测试时 Key 还没保存 → 测试报错）
     const keyVal = (keyInput.value || "").trim();
+    let keySaved = false;
     if (keyVal) {
       try {
         const r = await api("/api/keys", {
@@ -486,8 +492,7 @@ function buildModelRow(m, idx, hasKey) {
           body: JSON.stringify({ keyRef: m.keyRef, key: keyVal }),
         });
         if (r && r.ok) {
-          keyInput.value = "";
-          keyInput.placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
+          keySaved = true;
           if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[idx] = true;
         }
       } catch (e) { /* 忽略，继续测试 */ }
@@ -504,10 +509,15 @@ function buildModelRow(m, idx, hasKey) {
         body: JSON.stringify({ id: m.id }),
       });
       if (r.ok) {
+        // 测试成功后才清空 Key 输入框
+        if (keySaved) {
+          keyInput.value = "";
+          keyInput.placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
+        }
         toast(L(`连通正常：${r.reply}（${r.ms}ms，${r.usage.totalTokens} tokens）`,
                 `OK: ${r.reply} (${r.ms}ms, ${r.usage.totalTokens} tokens)`));
       } else {
-        toast(L("连通失败：", "Connection failed: ") + r.error, true);
+        toast(L("测试失败：", "Test failed: ") + (r.error || ""), true);
       }
     } catch (err) {
       toast(L("测试失败：", "Test failed: ") + err.message, true);
@@ -1427,6 +1437,7 @@ function bindUI() {
     if (e.key === "Escape" && !$("keyCheckModal").hidden) hideKeyCheckModal();
   });
   $("btnCheckUpdate").addEventListener("click", () => checkUpdate(false));
+  $("btnDoUpdate").addEventListener("click", () => doUpdateNow());
   $("btnUpdLater").addEventListener("click", doUpdateLater);
   $("btnUpdNow").addEventListener("click", doUpdateNow);
   $("btnStop").addEventListener("click", stopDebate);
@@ -1448,27 +1459,44 @@ function t(key) {
   return I18N[UI_LANG][key] || I18N.zh[key] || "";
 }
 
-// checkUpdate 静默模式：没有新版/连不上都不打扰用户
+// checkUpdate：启动静默检查只更新状态文字与按钮，不打扰；手动检查显示结果
 async function checkUpdate(silent) {
+  const status = $("updStatusText");
   const hint = $("updHint");
-  if (!silent && hint) hint.textContent = t("updChecking");
+  const btnCheck = $("btnCheckUpdate");
+  const btnDo = $("btnDoUpdate");
+  if (!silent && status) status.textContent = t("updChecking");
   let res;
   try {
     res = await api("/api/update/check");
   } catch (err) {
-    if (!silent && hint) hint.textContent = t("updFail") + err.message;
+    if (!silent) {
+      if (status) status.textContent = t("updFail");
+      if (hint) hint.textContent = err.message;
+    }
     return;
   }
   if (!res || !res.ok) {
-    if (!silent && hint) hint.textContent = t("updFail") + ((res && res.error) || "—");
+    if (!silent) {
+      if (status) status.textContent = t("updFail");
+      if (hint) hint.textContent = (res && res.error) || "—";
+    }
     return;
   }
   const info = res.info || {};
-  if (hint) {
-    if (info.pending && !info.hasNew) hint.textContent = t("updPending").replace("{v}", info.pendingVersion || "");
-    else if (!info.hasNew) hint.textContent = t("updLatest");
+  if (info.pending && !info.hasNew) {
+    if (status) status.textContent = t("updPending").replace("{v}", info.pendingVersion || "");
+    if (btnDo) btnDo.hidden = true;
+    if (btnCheck) btnCheck.hidden = false;
+  } else if (info.hasNew) {
+    if (status) status.textContent = t("updHasNew").replace("{c}", info.current || "").replace("{l}", info.latest || "");
+    if (btnDo) btnDo.hidden = false;
+    if (btnCheck) btnCheck.hidden = true;
+  } else {
+    if (status) status.textContent = t("updLatest");
+    if (btnDo) btnDo.hidden = true;
+    if (btnCheck) btnCheck.hidden = false;
   }
-  if (info.hasNew) showUpdateModal(info);
 }
 
 function showUpdateModal(info) {
@@ -1490,31 +1518,37 @@ function hideUpdateModal() {
 async function doUpdateLater() {
   $("btnUpdLater").disabled = true;
   $("btnUpdNow").disabled = true;
-  $("updStatus").textContent = t("updDownloading");
+  updStatusSet(t("updDownloading"));
   try {
     const res = await api("/api/update/download", { method: "POST", body: JSON.stringify({}) });
     if (!res || !res.ok) throw new Error((res && res.error) || "下载失败");
     hideUpdateModal();
-    if ($("updHint")) $("updHint").textContent = t("updPending").replace("{v}", res.version || "");
+    updStatusSet(t("updPending").replace("{v}", res.version || ""));
     toast(L("已下载 v" + (res.version || "") + "，下次启动自动更新", "v" + (res.version || "") + " downloaded — updates on next launch"));
   } catch (err) {
-    $("updStatus").textContent = err.message;
+    updStatusSet(err.message);
     $("btnUpdLater").disabled = false;
     $("btnUpdNow").disabled = false;
   }
+}
+
+// updStatusSet：状态文字同时写入设置页状态行与更新弹框（弹框不再自动弹出，但保留兼容）
+function updStatusSet(text) {
+  const a = $("updStatusText"); if (a) a.textContent = text;
+  const b = $("updStatus"); if (b) b.textContent = text;
 }
 
 // 「立即升级」：后端下载好 → 起升级助手 → 本进程退出 → 新版本自动打开
 async function doUpdateNow() {
   $("btnUpdLater").disabled = true;
   $("btnUpdNow").disabled = true;
-  $("updStatus").textContent = t("updDownloading");
+  updStatusSet(t("updDownloading"));
   try {
     const res = await api("/api/update/apply", { method: "POST", body: JSON.stringify({}) });
     if (!res || !res.ok) throw new Error((res && res.error) || "升级失败");
-    $("updStatus").textContent = t("updApplying");
+    updStatusSet(t("updApplying"));
   } catch (err) {
-    $("updStatus").textContent = err.message;
+    updStatusSet(err.message);
     $("btnUpdLater").disabled = false;
     $("btnUpdNow").disabled = false;
   }
