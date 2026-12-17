@@ -500,6 +500,8 @@ select {
   min-width: 0;
 }
 .name-wrap { display: flex; flex-direction: column; gap: 5px; }
+.model-wrap { display: flex; align-items: center; gap: 6px; position: relative; }
+.model-wrap input { flex: 1 1 auto; min-width: 0; }
 .model-table tbody tr:last-child td { border-bottom: none; }
 .model-table input[type="text"],
 .model-table input[type="password"] {
@@ -518,6 +520,28 @@ select {
   flex-direction: column;
   gap: 6px;
 }
+.model-dropdown {
+  position: absolute;
+  z-index: 100;
+  background: var(--bg-3);
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.18);
+  max-height: 240px;
+  overflow-y: auto;
+  min-width: 200px;
+  padding: 4px 0;
+}
+.model-dropdown-item {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-family: var(--mono);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-dropdown-item:hover { background: var(--bg-4); }
 .model-table .ghost.danger { color: var(--danger); border-color: var(--danger); }
 
 /* ---------- 底部输入 ---------- */

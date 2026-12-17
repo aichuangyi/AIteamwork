@@ -328,11 +328,11 @@ function renderModels() {
   const hasKeys = cfg.hasKeys || [];
   state.modelKeyInputs = [];
 
-  // 表格：colgroup 固定列宽（名称/模型名 / 请求地址 / API Key / 操作），套卡片成整体
+  // 表格：colgroup 固定列宽（命名 / 请求地址 / API Key / 模型名称 / 操作）
   const tbl = document.createElement("table");
   tbl.className = "model-table";
   const colgroup = document.createElement("colgroup");
-  ["17%", "41%", "27%", "15%"].forEach((w) => {
+  ["12%", "26%", "22%", "24%", "16%"].forEach((w) => {
     const col = document.createElement("col");
     col.style.width = w;
     colgroup.appendChild(col);
@@ -340,7 +340,7 @@ function renderModels() {
   tbl.appendChild(colgroup);
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  ["名称 / 模型名", "请求地址", "API Key", "操作"].forEach((t) => {
+  ["命名", "请求地址", "API Key", "模型名称", "操作"].forEach((t) => {
     const th = document.createElement("th");
     th.textContent = t;
     headRow.appendChild(th);
@@ -364,44 +364,37 @@ function renderModels() {
 function buildModelRow(m, idx, hasKey) {
   const tr = document.createElement("tr");
 
-  // 列 1：显示名称 + API 模型名（模型名显式可改；改地址时只在为空时建议派生值，不静默覆盖）
+  // 列 1：命名
   const nameInput = textInput(m.name || "", (v) => { m.name = v; });
-  nameInput.placeholder = L("显示名称", "Display name");
-  const modelInput = textInput(m.model || "", (v) => { m.model = v; });
-  modelInput.placeholder = L("API 模型名", "API model name");
-  modelInput.className = "mono-url";
+  nameInput.placeholder = L("命名", "Name");
   const tdName = document.createElement("td");
   tdName.className = "c-name";
-  const nameWrap = document.createElement("div");
-  nameWrap.className = "name-wrap";
-  nameWrap.append(nameInput, modelInput);
-  tdName.appendChild(nameWrap);
+  tdName.appendChild(nameInput);
   tr.appendChild(tdName);
 
-  // 列 2：请求地址（模型名为空时按地址建议派生值；已填则不覆盖）
+  // 列 2：请求地址
   const urlInput = textInput(m.baseUrl || "", (v) => {
     m.baseUrl = v;
     if (!m.model) m.model = deriveModelFromURL(v);
   });
   urlInput.placeholder = "https://api.example.com/v1";
   urlInput.className = "mono-url";
-  urlInput.title = L("模型名为空时按地址自动建议；已填则不覆盖", "Model name suggested from URL only when empty");
   const tdUrl = document.createElement("td");
   tdUrl.className = "c-url";
   tdUrl.appendChild(urlInput);
   tr.appendChild(tdUrl);
 
-  // 列 3：API Key（打码 + 显示/隐藏；点底部「保存」统一写入）
+  // 列 3：API Key（打码 + 显示/隐藏；change 即自动保存）
   const keyInput = document.createElement("input");
   keyInput.type = "password";
-  keyInput.value = "";   // 永不回读明文；placeholder 说明已保存状态
+  keyInput.value = "";
   keyInput.placeholder = hasKey
     ? L("已保存，留空不修改", "Saved — leave blank to keep")
     : L("填入 API Key", "Enter API key");
   keyInput.spellcheck = false;
   keyInput.className = "mono-url";
   state.modelKeyInputs[idx] = keyInput;
-  keyInput.addEventListener("change", () => { saveModels(); }); // 去按钮：Key 输入即自动保存
+  keyInput.addEventListener("change", () => { saveModels(); });
   const revealBtn = document.createElement("button");
   revealBtn.className = "ghost sm key-reveal";
   revealBtn.type = "button";
@@ -421,13 +414,84 @@ function buildModelRow(m, idx, hasKey) {
   tdKey.appendChild(keyWrap);
   tr.appendChild(tdKey);
 
-  // 列 4：测试 + 删除
+  // 列 4：模型名称 + 拉取按钮
+  const modelInput = textInput(m.model || "", (v) => { m.model = v; });
+  modelInput.placeholder = L("模型名称", "Model name");
+  modelInput.className = "mono-url";
+  const modelWrap = document.createElement("div");
+  modelWrap.className = "model-wrap";
+  modelWrap.appendChild(modelInput);
+  const fetchBtn = document.createElement("button");
+  fetchBtn.className = "ghost sm";
+  fetchBtn.textContent = L("拉取", "Fetch");
+  fetchBtn.title = L("从请求地址拉取可用模型列表", "Fetch available models from URL");
+  fetchBtn.addEventListener("click", async () => {
+    // 先把当前行填的 Key 存盘（拉取需要已保存的 Key 或请求体里的 Key）
+    const keyVal = (keyInput.value || "").trim();
+    if (keyVal) {
+      try {
+        const r = await api("/api/keys", {
+          method: "POST",
+          body: JSON.stringify({ keyRef: m.keyRef, key: keyVal }),
+        });
+        if (r && r.ok) {
+          keyInput.value = "";
+          keyInput.placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
+          if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[idx] = true;
+        }
+      } catch (e) { /* 忽略：拉取时也会尝试用请求体里的 Key */ }
+    }
+    fetchBtn.disabled = true;
+    fetchBtn.textContent = L("拉取中…", "Fetching…");
+    try {
+      const r = await api("/api/models/list", {
+        method: "POST",
+        body: JSON.stringify({
+          id: m.id,
+          baseUrl: urlInput.value,
+          key: keyVal,
+        }),
+      });
+      if (r.ok && r.models && r.models.length) {
+        showModelDropdown(modelWrap, modelInput, r.models, m);
+      } else {
+        toast(L("拉取失败：", "Fetch failed: ") + (r.error || L("无模型", "no models")), true);
+      }
+    } catch (err) {
+      toast(L("拉取失败：", "Fetch failed: ") + err.message, true);
+    } finally {
+      fetchBtn.disabled = false;
+      fetchBtn.textContent = L("拉取", "Fetch");
+    }
+  });
+  modelWrap.appendChild(fetchBtn);
+  const tdModel = document.createElement("td");
+  tdModel.className = "c-model";
+  tdModel.appendChild(modelWrap);
+  tr.appendChild(tdModel);
+
+  // 列 5：测试 + 删除
   const tdAct = document.createElement("td");
   tdAct.className = "c-act";
   const testBtn = document.createElement("button");
   testBtn.className = "ghost sm";
   testBtn.textContent = L("测试", "Test");
   testBtn.addEventListener("click", async () => {
+    // 先把当前行填的 Key 存盘（修复：点测试时 Key 还没保存 → 测试报错）
+    const keyVal = (keyInput.value || "").trim();
+    if (keyVal) {
+      try {
+        const r = await api("/api/keys", {
+          method: "POST",
+          body: JSON.stringify({ keyRef: m.keyRef, key: keyVal }),
+        });
+        if (r && r.ok) {
+          keyInput.value = "";
+          keyInput.placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
+          if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[idx] = true;
+        }
+      } catch (e) { /* 忽略，继续测试 */ }
+    }
     if (!(state.config.hasKeys || [])[idx]) {
       toast(L("先保存 Key 再测试", "Save the key first"), true);
       return;
@@ -470,6 +534,37 @@ function buildModelRow(m, idx, hasKey) {
   tr.appendChild(tdAct);
 
   return tr;
+}
+
+// showModelDropdown 在 modelWrap 下方弹出可用模型列表，点击即填入 modelInput
+function showModelDropdown(parent, modelInput, models, m) {
+  const existing = parent.querySelector(".model-dropdown");
+  if (existing) existing.remove();
+  const dropdown = document.createElement("div");
+  dropdown.className = "model-dropdown";
+  models.forEach((name) => {
+    const item = document.createElement("div");
+    item.className = "model-dropdown-item";
+    item.textContent = name;
+    item.addEventListener("click", (e) => {
+      e.stopPropagation();
+      modelInput.value = name;
+      m.model = name;
+      dropdown.remove();
+    });
+    dropdown.appendChild(item);
+  });
+  parent.appendChild(dropdown);
+  // 点击外部关闭
+  setTimeout(() => {
+    const handler = (e) => {
+      if (!dropdown.contains(e.target)) {
+        dropdown.remove();
+        document.removeEventListener("click", handler);
+      }
+    };
+    document.addEventListener("click", handler);
+  }, 50);
 }
 
 function cfg_modelCount() { return state.config.models.length; }
