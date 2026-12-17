@@ -428,12 +428,13 @@ button { font-family: inherit; }
 
 .drawer-foot {
   flex: 0 0 auto;
-  display: flex; align-items: center; justify-content: center; gap: 12px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
   padding: 10px 16px;
   border-top: 1px solid var(--border);
   background: var(--bg-2);
 }
 .drawer-foot .hint { color: var(--muted); font-size: 11px; }
+.drawer-foot .hint:empty { display: none; }
 
 /* ---------- 表单 ---------- */
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
