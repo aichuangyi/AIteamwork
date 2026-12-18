@@ -332,7 +332,7 @@ function renderModels() {
   const tbl = document.createElement("table");
   tbl.className = "model-table";
   const colgroup = document.createElement("colgroup");
-  ["12%", "26%", "22%", "24%", "16%"].forEach((w) => {
+  ["11%", "23%", "19%", "32%", "15%"].forEach((w) => {
     const col = document.createElement("col");
     col.style.width = w;
     colgroup.appendChild(col);
@@ -384,16 +384,15 @@ function buildModelRow(m, idx, hasKey) {
   tdUrl.appendChild(urlInput);
   tr.appendChild(tdUrl);
 
-  // 列 3：API Key（打码 + 显示/隐藏；change 即自动保存）
+  // 列 3：API Key（打码 + 眼睛切换明文；change 即自动保存，保存后输入框保留掩码）
   const keyInput = document.createElement("input");
   keyInput.type = "password";
   keyInput.value = "";
-  keyInput.placeholder = hasKey
-    ? L("已保存，留空不修改", "Saved — leave blank to keep")
-    : L("填入 API Key", "Enter API key");
+  keyInput.placeholder = L("请输入 API Key", "Enter API key");
   keyInput.spellcheck = false;
   keyInput.className = "mono-url";
   state.modelKeyInputs[idx] = keyInput;
+  keyInput.addEventListener("change", () => { saveModels(); });
   keyInput.addEventListener("change", () => { saveModels(); });
   const revealBtn = document.createElement("button");
   revealBtn.className = "ghost sm key-reveal";
@@ -453,11 +452,6 @@ function buildModelRow(m, idx, hasKey) {
         }),
       });
       if (r.ok && r.models && r.models.length) {
-        // 拉取成功后才清空 Key 输入框
-        if (keySaved) {
-          keyInput.value = "";
-          keyInput.placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
-        }
         showModelDropdown(modelWrap, modelInput, r.models, m);
       } else {
         toast(L("拉取失败：", "Fetch failed: ") + (r.error || L("无模型", "no models")), true);
@@ -509,11 +503,6 @@ function buildModelRow(m, idx, hasKey) {
         body: JSON.stringify({ id: m.id }),
       });
       if (r.ok) {
-        // 测试成功后才清空 Key 输入框
-        if (keySaved) {
-          keyInput.value = "";
-          keyInput.placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
-        }
         toast(L(`连通正常：${r.reply}（${r.ms}ms，${r.usage.totalTokens} tokens）`,
                 `OK: ${r.reply} (${r.ms}ms, ${r.usage.totalTokens} tokens)`));
       } else {
@@ -552,18 +541,41 @@ function showModelDropdown(parent, modelInput, models, m) {
   if (existing) existing.remove();
   const dropdown = document.createElement("div");
   dropdown.className = "model-dropdown";
-  models.forEach((name) => {
-    const item = document.createElement("div");
-    item.className = "model-dropdown-item";
-    item.textContent = name;
-    item.addEventListener("click", (e) => {
-      e.stopPropagation();
-      modelInput.value = name;
-      m.model = name;
-      dropdown.remove();
-    });
-    dropdown.appendChild(item);
-  });
+  const search = document.createElement("input");
+  search.type = "text";
+  search.className = "model-dropdown-search";
+  search.placeholder = L("筛选模型…", "Filter models…");
+  search.spellcheck = false;
+  const list = document.createElement("div");
+  list.className = "model-dropdown-list";
+  const renderList = () => {
+    list.innerHTML = "";
+    const kw = search.value.trim().toLowerCase();
+    const shown = kw ? models.filter((n) => n.toLowerCase().includes(kw)) : models;
+    if (!shown.length) {
+      const empty = document.createElement("div");
+      empty.className = "model-dropdown-empty";
+      empty.textContent = L("无匹配模型", "No matching models");
+      list.appendChild(empty);
+      return;
+    }
+    for (const name of shown) {
+      const item = document.createElement("div");
+      item.className = "model-dropdown-item";
+      item.textContent = name;
+      item.title = name;
+      item.addEventListener("click", (e) => {
+        e.stopPropagation();
+        modelInput.value = name;
+        m.model = name;
+        dropdown.remove();
+      });
+      list.appendChild(item);
+    }
+  };
+  renderList();
+  search.addEventListener("input", renderList);
+  dropdown.append(search, list);
   parent.appendChild(dropdown);
   // 点击外部关闭
   setTimeout(() => {
@@ -702,8 +714,8 @@ async function saveModels() {
         body: JSON.stringify({ keyRef: m.keyRef, key: v }),
       });
       if (r && r.ok) {
-        inputs[i].value = "";
-        inputs[i].placeholder = L("已保存，留空不修改", "Saved — leave blank to keep");
+        if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[i] = true;
+        saved++;
         if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[i] = true;
         saved++;
       } else {
