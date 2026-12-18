@@ -502,7 +502,12 @@ function buildModelRow(m, idx, hasKey) {
         toast(L(`连通正常：${r.reply}（${r.ms}ms，${r.usage.totalTokens} tokens）`,
                 `OK: ${r.reply} (${r.ms}ms, ${r.usage.totalTokens} tokens)`));
       } else {
-        toast(L("测试失败：", "Test failed: ") + (r.error || ""), true);
+        const errText = String(r.error || "");
+        const badKey = /401|unauthorized/i.test(errText);
+        const prefix = badKey
+          ? L("测试失败：API 拒绝 Key（401）——请检查该模型对应服务商的 Key 是否有效", "Test failed: API rejected the key (401) — check that this model's key is valid for its provider")
+          : L("测试失败：", "Test failed: ");
+        toast(prefix + errText, true);
       }
     } catch (err) {
       toast(L("测试失败：", "Test failed: ") + err.message, true);
