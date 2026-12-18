@@ -393,7 +393,6 @@ function buildModelRow(m, idx, hasKey) {
   keyInput.className = "mono-url";
   state.modelKeyInputs[idx] = keyInput;
   keyInput.addEventListener("change", () => { saveModels(); });
-  keyInput.addEventListener("change", () => { saveModels(); });
   const revealBtn = document.createElement("button");
   revealBtn.className = "ghost sm key-reveal";
   revealBtn.type = "button";
