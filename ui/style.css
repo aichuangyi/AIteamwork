@@ -471,6 +471,11 @@ select {
 }
 .check-row input { width: auto; accent-color: var(--accent); }
 
+/* 更新区：复选框 + 检查更新按钮同一行 */
+.upd-row { align-items: center; }
+.upd-check { margin-top: 0; flex: 1 1 auto; min-width: 0; }
+.upd-row .ghost.sm { flex: 0 0 auto; margin-left: 16px; }
+
 /* 模型配置：卡片内表格（名称 | 请求地址 | API Key | 操作） */
 #modelCards { flex: 0 0 auto; min-width: 0; }
 .model-card {

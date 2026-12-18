@@ -112,8 +112,8 @@ const I18N = {
     labLang: "模型发言语言",
     btnOpenAppDir: "打开配置目录", btnOpenSessionsDir: "打开会话目录",
     dataHint: "绿色版：配置、Key、会话全部在 exe 同级目录，不写注册表、不写系统目录。",
-    secUpdate: "更新", labAutoUpdate: "启动时自动检查新版本", btnCheckUpdate: "检查新版本", btnDoUpdate: "点击更新",
-    updTitle: "发现新版本", updLater: "稍后（下次启动自动更新）", updNow: "立即升级",
+    secUpdate: "更新", labAutoUpdate: "启动时自动检查新版本", btnCheckUpdate: "检查更新",
+    updTitle: "发现新版本", updLater: "否，下载后下次启动更新", updNow: "是，立即升级并重启",
     updChecking: "正在检查…", updLatest: "已是最新版本", updHasNew: "有版本可以更新（当前 v{c}，最新 v{l}）", updFail: "检查失败：",
     updDownloading: "正在下载新版本…", updApplying: "正在重启并安装…",
     updPending: "新版本 v{v} 已下载，下次启动自动更新",
@@ -151,8 +151,8 @@ const I18N = {
     btnOpenAppDir: "Open config folder", btnOpenSessionsDir: "Open sessions folder",
     dataHint: "Portable build: config, keys and sessions live next to the exe — no registry, no system folders.",
     secUpdate: "Updates", labAutoUpdate: "Check for updates at startup",
-    btnCheckUpdate: "Check for updates", btnDoUpdate: "Update now",
-    updTitle: "New version available", updLater: "Later (install on next launch)", updNow: "Update now",
+    btnCheckUpdate: "Check for updates",
+    updTitle: "New version available", updLater: "No — download now, install on next launch", updNow: "Yes — update now and restart",
     updChecking: "Checking…", updLatest: "You're on the latest version", updHasNew: "A new version is available (current v{c}, latest v{l})", updFail: "Check failed: ",
     updDownloading: "Downloading…", updApplying: "Restarting to install…",
     updPending: "v{v} downloaded — installs on next launch",
@@ -475,23 +475,20 @@ function buildModelRow(m, idx, hasKey) {
   testBtn.className = "ghost sm";
   testBtn.textContent = L("测试", "Test");
   testBtn.addEventListener("click", async () => {
-    // 先把当前行填的 Key 存盘（修复：点测试时 Key 还没保存 → 测试报错）
+    // Key 随测试请求一起发送（同时存盘）：消除「刚输入 Key 立即点测试」的竞态——
+    // 不再依赖 change 事件异步保存是否完成，服务端优先用请求体里的 Key
     const keyVal = (keyInput.value || "").trim();
-    let keySaved = false;
     if (keyVal) {
       try {
         const r = await api("/api/keys", {
           method: "POST",
           body: JSON.stringify({ keyRef: m.keyRef, key: keyVal }),
         });
-        if (r && r.ok) {
-          keySaved = true;
-          if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[idx] = true;
-        }
-      } catch (e) { /* 忽略，继续测试 */ }
+        if (r && r.ok && Array.isArray(state.config.hasKeys)) state.config.hasKeys[idx] = true;
+      } catch (e) { /* 忽略：测试请求会带上 Key */ }
     }
-    if (!(state.config.hasKeys || [])[idx]) {
-      toast(L("先保存 Key 再测试", "Save the key first"), true);
+    if (!keyVal && !(state.config.hasKeys || [])[idx]) {
+      toast(L("先填写 Key 再测试", "Enter a key first"), true);
       return;
     }
     testBtn.disabled = true;
@@ -499,7 +496,7 @@ function buildModelRow(m, idx, hasKey) {
     try {
       const r = await api("/api/models/test", {
         method: "POST",
-        body: JSON.stringify({ id: m.id }),
+        body: JSON.stringify({ id: m.id, key: keyVal }),
       });
       if (r.ok) {
         toast(L(`连通正常：${r.reply}（${r.ms}ms，${r.usage.totalTokens} tokens）`,
@@ -713,8 +710,6 @@ async function saveModels() {
         body: JSON.stringify({ keyRef: m.keyRef, key: v }),
       });
       if (r && r.ok) {
-        if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[i] = true;
-        saved++;
         if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[i] = true;
         saved++;
       } else {
@@ -1448,7 +1443,6 @@ function bindUI() {
     if (e.key === "Escape" && !$("keyCheckModal").hidden) hideKeyCheckModal();
   });
   $("btnCheckUpdate").addEventListener("click", () => checkUpdate(false));
-  $("btnDoUpdate").addEventListener("click", () => doUpdateNow());
   $("btnUpdLater").addEventListener("click", doUpdateLater);
   $("btnUpdNow").addEventListener("click", doUpdateNow);
   $("btnStop").addEventListener("click", stopDebate);
@@ -1470,12 +1464,10 @@ function t(key) {
   return I18N[UI_LANG][key] || I18N.zh[key] || "";
 }
 
-// checkUpdate：启动静默检查只更新状态文字与按钮，不打扰；手动检查显示结果
+// checkUpdate：启动静默检查只更新状态文字，不打扰；手动检查发现新版弹升级框
 async function checkUpdate(silent) {
   const status = $("updStatusText");
   const hint = $("updHint");
-  const btnCheck = $("btnCheckUpdate");
-  const btnDo = $("btnDoUpdate");
   if (!silent && status) status.textContent = t("updChecking");
   let res;
   try {
@@ -1497,16 +1489,11 @@ async function checkUpdate(silent) {
   const info = res.info || {};
   if (info.pending && !info.hasNew) {
     if (status) status.textContent = t("updPending").replace("{v}", info.pendingVersion || "");
-    if (btnDo) btnDo.hidden = true;
-    if (btnCheck) btnCheck.hidden = false;
   } else if (info.hasNew) {
     if (status) status.textContent = t("updHasNew").replace("{c}", info.current || "").replace("{l}", info.latest || "");
-    if (btnDo) btnDo.hidden = false;
-    if (btnCheck) btnCheck.hidden = true;
+    if (!silent) showUpdateModal(info); // 手动检查：弹升级提示框（是=立即升级重启 / 否=下载后下次启动）
   } else {
     if (status) status.textContent = t("updLatest");
-    if (btnDo) btnDo.hidden = true;
-    if (btnCheck) btnCheck.hidden = false;
   }
 }
 

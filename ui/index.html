@@ -171,8 +171,6 @@
                   <option value="en">English</option>
                 </select>
               </label>
-            </div>
-            <div class="field-row">
               <label class="field">
                 <span class="field-lab" data-i18n="labZoom">界面缩放</span>
                 <select id="cfgZoom">
@@ -181,10 +179,10 @@
                   <option value="lg" data-i18n="optZoomLg">大</option>
                 </select>
               </label>
-              <label class="check-row">
-                <input type="checkbox" id="cfgSidebarCollapsed"> <span data-i18n="labFoldSidebar">启动即折叠侧栏</span>
-              </label>
             </div>
+            <label class="check-row">
+              <input type="checkbox" id="cfgSidebarCollapsed"> <span data-i18n="labFoldSidebar">启动即折叠侧栏</span>
+            </label>
             <div class="settings-quick">
               <span class="theme-quick">
                 <button type="button" class="tq" data-theme-set="light" data-i18n-title="themeLight" title="亮色">☀</button>
@@ -206,27 +204,26 @@
                 <span class="field-lab" data-i18n="labMaxRounds">最大讨论轮数</span>
                 <input type="number" id="cfgMaxRounds" min="1" max="20" step="1">
               </label>
+              <label class="field">
+                <span class="field-lab" data-i18n="labLang">模型发言语言</span>
+                <select id="cfgLanguage">
+                  <option value="zh">中文</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
             </div>
-            <label class="field">
-              <span class="field-lab" data-i18n="labLang">模型发言语言</span>
-              <select id="cfgLanguage">
-                <option value="zh">中文</option>
-                <option value="en">English</option>
-              </select>
-            </label>
           </div>
 
 
           <div class="drawer-sec">
             <h4 data-i18n="secUpdate">更新</h4>
-            <label class="check-row">
-              <input type="checkbox" id="cfgAutoUpdate"> <span data-i18n="labAutoUpdate">启动时自动检查新版本</span>
-            </label>
-            <p class="hint" id="updStatusText">—</p>
-            <div class="field-row">
-              <button class="ghost sm" id="btnCheckUpdate" data-i18n="btnCheckUpdate">检查新版本</button>
-              <button class="primary sm" id="btnDoUpdate" hidden data-i18n="btnDoUpdate">点击更新</button>
+            <div class="field-row upd-row">
+              <label class="check-row upd-check">
+                <input type="checkbox" id="cfgAutoUpdate"> <span data-i18n="labAutoUpdate">启动时自动检查新版本</span>
+              </label>
+              <button class="ghost sm" id="btnCheckUpdate" data-i18n="btnCheckUpdate">检查更新</button>
             </div>
+            <p class="hint" id="updStatusText">—</p>
             <p class="hint" id="updHint"></p>
           </div>
           <div class="drawer-sec">
@@ -269,8 +266,8 @@
     <pre class="upd-notes" id="updNotes"></pre>
     <p class="hint" id="updStatus"></p>
     <div class="modal-foot">
-      <button class="ghost" id="btnUpdLater" data-i18n="updLater">稍后（下次启动自动更新）</button>
-      <button class="primary" id="btnUpdNow" data-i18n="updNow">立即升级</button>
+      <button class="ghost" id="btnUpdLater" data-i18n="updLater">否，下载后下次启动更新</button>
+      <button class="primary" id="btnUpdNow" data-i18n="updNow">是，立即升级并重启</button>
     </div>
   </div>
 </div>
