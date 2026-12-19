@@ -440,16 +440,11 @@ func askVerdictOnce(ctx context.Context, s *Session, m ModelConfig, body string,
 	return parseSpeechVerdict(res.Text)
 }
 
-// speakSynthesis 结论轮：综合者（或末位模型）总结，不带表态块。
-// note 为结论指令（收敛/未收敛两种口径）。
+// speakSynthesis 结论轮：默认由**第一个模型**汇总（用户口径：第一个模型汇总，
+// 最后形成一个清晰的结论；persona=synthesizer 不再顶替——人设只影响该模型
+// 自己圆桌发言的语气，不改变「谁来做总结」）。note 为结论指令（收敛/未收敛两种口径）。
 func speakSynthesis(ctx context.Context, s *Session, models []ModelConfig, round int, cfg *AppConfig, hub *hub, l *Ledger, note string) bool {
-	m := models[len(models)-1]
-	for _, mm := range models {
-		if mm.Persona == "synthesizer" {
-			m = mm
-			break
-		}
-	}
+	m := models[0]
 	speeches := []Speech{}
 	if data, err := os.ReadFile(s.BoardPath); err == nil {
 		speeches = parseBoard(string(data))
@@ -457,6 +452,7 @@ func speakSynthesis(ctx context.Context, s *Session, models []ModelConfig, round
 	// round+1：全部历史发言都算"此前轮次"，完整进上下文
 	contextText := buildRoundtableContext(s.Question, speeches, l, round+1)
 	system := personaText(m) + "\n" + fmt.Sprintf("用%s讨论。", languageName(cfg.Settings.Language)) + "\n" + note + "\n"
+	system += synthesisStructureInstruction(cfg.Settings.Language)
 	_, ok := speakCore(ctx, s, m, round, 0, cfg.Settings.TimeoutSec, cfg.Settings.Language,
 		system, contextText, hub)
 	if !ok {
@@ -464,6 +460,15 @@ func speakSynthesis(ctx context.Context, s *Session, models []ModelConfig, round
 	}
 	hub.publish("final", map[string]any{"speaker": m.ID})
 	return true
+}
+
+// synthesisStructureInstruction 结论轮的结构要求：最终结论必须清晰、可直接用，
+// 禁止把讨论过程原样复述成流水账（用户口径：结论要「清晰」）。
+func synthesisStructureInstruction(language string) string {
+	if language == "en" {
+		return "Output structure (follow the headings exactly): \"## Final Answer\" — one clear, self-contained conclusion the user can act on directly; \"## Where We Agree\"; \"## Open Disagreements\" (state honestly, do not paper over); \"## Recommended Next Steps\". Do not recap the discussion turn by turn; integrate, don't transcribe.\n"
+	}
+	return "输出结构（严格照抄标题）：「## 最终结论」——一段可直接使用的清晰结论；「## 达成一致的部分」；「## 仍有分歧的部分」（如实列出，禁止伪装收敛）；「## 给你的行动建议」。禁止按轮次复述讨论过程，要整合成结论，不要转述原文。\n"
 }
 
 // verdictLabel 表态摘要（UI 徽章）：有效表态显示 verdict 值，无效标"无效"。

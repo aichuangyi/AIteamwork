@@ -33,11 +33,13 @@ type openaiAdapter struct{}
 // openaiChunk 兼容 OpenAI / DeepSeek 流式帧结构（字段宽松解析）。
 type openaiChunk struct {
 	Choices []struct {
-		Index int `json:"index"`
 		Delta struct {
-			Content    string `json:"content"`
-			Reasoning  string `json:"reasoning_content"` // DeepSeek-R1 / o 系列思考内容
-			Reasoning_ string `json:"reasoning"`         // 兼容部分中转写法
+			Index        int    `json:"index"`
+			Content      string `json:"content"`
+			Reasoning    string `json:"reasoning_content"` // DeepSeek-R1 / o 系列思考内容
+			Reasoning_   string `json:"reasoning"`         // 兼容部分中转写法
+			ReasoningTxt string `json:"reasoning_text"`    // agnes-ai 等中转写法
+			Thinking     string `json:"thinking"`          // 部分网关把思考内容放这里
 		} `json:"delta"`
 		FinishReason *string `json:"finish_reason"`
 	} `json:"choices"`
@@ -153,11 +155,8 @@ func (a *openaiAdapter) Stream(ctx context.Context, req ChatRequest, cfg ModelCo
 			}
 		}
 		for _, ch := range chunk.Choices {
-			if ch.Delta.Reasoning != "" || ch.Delta.Reasoning_ != "" {
-				r := ch.Delta.Reasoning
-				if r == "" {
-					r = ch.Delta.Reasoning_
-				}
+			r := firstNonEmpty(ch.Delta.Reasoning, ch.Delta.Reasoning_, ch.Delta.ReasoningTxt, ch.Delta.Thinking)
+			if r != "" {
 				reasoning.WriteString(r)
 				onDelta(Delta{Reasoning: r})
 			}
@@ -262,6 +261,16 @@ func listOpenAIModels(ctx context.Context, baseURL, apiKey string) ([]string, er
 	}
 	sort.Strings(list)
 	return list, nil
+}
+
+// firstNonEmpty 依次取第一个非空字符串（思考字段兼容多种中转写法）。
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // truncateForErr 截断响应体用于错误提示（按 rune 截，避免切开中文）。

@@ -967,6 +967,14 @@ function handleEvent(e) {
     case "reasoning_delta":
       appendReason(d.speaker, d.reasoning);
       break;
+    case "stall": {
+      // 引擎停滞检测：上游长时间无新内容时显示「响应缓慢」，而不是像死机一样毫无反馈
+      const c = state.columns[d.speaker];
+      if (c && c.stateEl) {
+        c.stateEl.textContent = `响应缓慢：${d.idleSec}s 无新内容（超时 ${d.timeoutSec}s）`;
+      }
+      break;
+    }
     case "speaker_end":
       setActive(d.speaker, false);
       markDone(d.speaker, d.usage, d.chars);

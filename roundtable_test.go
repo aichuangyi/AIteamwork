@@ -14,7 +14,7 @@ import (
 )
 
 // roundtableMock 模拟上游：按模型名计数分流（Round 0 盲答 → Round 1 辩论 → 结论轮）。
-// 结论轮只有 synthesizer 发请求；表态块首轮即解析成功则不应触发补问（第 4 次请求）。
+// 结论轮由第一个模型（model-a）发请求；表态块首轮即解析成功则不应触发补问（第 4 次请求）。
 type roundtableMock struct {
 	mu      sync.Mutex
 	counts  map[string]int32
@@ -159,10 +159,10 @@ func TestRoundtableConverges(t *testing.T) {
 		t.Fatalf("圆桌会话未在 30s 内到达 done，实际 %q", s.Status)
 	}
 
-	// 请求数：盲答 3 + 辩论 3 + 结论轮仅 synthesizer 1 = 7；表态首轮解析成功，无补问。
-	// synthesizer（model-c）多 1 次结论轮请求，其余各 2 次。
+	// 请求数：盲答 3 + 辩论 3 + 结论轮仅第一个模型（model-a）1 = 7；表态首轮解析成功，无补问。
+	// model-a 多 1 次结论轮请求，其余各 2 次。
 	rm.mu.Lock()
-	wantCounts := map[string]int32{"model-a-x": 2, "model-b-x": 2, "model-c-x": 3}
+	wantCounts := map[string]int32{"model-a-x": 3, "model-b-x": 2, "model-c-x": 2}
 	for _, m := range models {
 		if got := rm.counts[m.Model]; got != wantCounts[m.Model] {
 			t.Errorf("模型 %s 请求 %d 次，期望 %d（无补问）", m.Model, got, wantCounts[m.Model])

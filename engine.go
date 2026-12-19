@@ -368,6 +368,12 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 	}
 
 	lastErr := ""
+	// accText/accReason 提升到函数级：循环外（中断续流 persistPartial）也要读。
+	// 内容已流出即 break，不会跨尝试累积；无内容失败时它们保持为空。
+	var (
+		accText   []string
+		accReason []string
+	)
 	for attempt := 1; attempt <= maxSpeakAttempts; attempt++ {
 		if attempt > 1 {
 			hub.publish("retry", map[string]any{
@@ -380,10 +386,12 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 			}
 		}
 
-		var (
-			accText   []string
-			accReason []string
-		)
+		// 停滞检测（stall）：上游长时间无新内容时广播 stall 事件，
+		// UI 显示「响应缓慢」而不是像死机一样毫无反馈（实测 agnes-ai 流式停滞 ~2min）。
+		muStall := sync.Mutex{}
+		lastProgress := time.Now()
+		stopStall := watchStall(speakCtx, m, hub, timeoutSec, &muStall, &lastProgress)
+		defer stopStall()
 		res, err := adapter.Stream(speakCtx, ChatRequest{
 			System:    systemPrompt,
 			Messages:  []Message{{Role: "user", Content: contextText}},
@@ -397,10 +405,14 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 				accReason = append(accReason, d.Reasoning)
 				hub.publish("reasoning_delta", map[string]any{"speaker": m.ID, "reasoning": d.Reasoning})
 			}
+			muStall.Lock()
+			lastProgress = time.Now()
+			muStall.Unlock()
 		})
 		if err != nil {
 			// 用户停止：发 stopped 语义事件（终态 stopped 而非 error，§5 用户中断）
 			if speakCtx.Err() == context.Canceled && ctx.Err() != nil {
+				persistPartial(s, m, round, rev, joinStrings(accText), joinStrings(accReason), "已停止")
 				hub.publish("stopped", map[string]any{"speaker": m.ID, "message": "已停止"})
 				return "", "已停止"
 			}
@@ -455,10 +467,65 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 		hub.publish("stopped", map[string]any{"speaker": m.ID, "message": "已停止"})
 		return "", "已停止"
 	}
+	// 中断续流：已流出的正文不再静默丢弃——写入黑板并标注中断（导出/回看仍可见）。
+	if len(accText) > 0 || len(accReason) > 0 {
+		persistPartial(s, m, round, rev, joinStrings(accText), joinStrings(accReason), firstNonEmpty(lastErr, "上游连接中断"))
+	}
 	hub.publish("error", map[string]any{
 		"speaker": m.ID, "message": lastErr, "attempts": maxSpeakAttempts,
 	})
 	return "", lastErr
+}
+
+// persistPartial 中断续流：把已收到的部分内容写入黑板（带中断标注）。
+// 黑板 append-only：中断的发言也是一段完整记录，导出与回看都可见。
+func persistPartial(s *Session, m ModelConfig, round, rev int, text, reason, why string) {
+	body := text
+	if body == "" {
+		body = reason // 只有思考没有正文时，至少保留思考痕迹
+	}
+	if body == "" {
+		return
+	}
+	anchor := fmt.Sprintf("<!-- at:round=%d speaker=%s role=%s", round, m.ID, personaRole(m.Persona))
+	if rev > 0 {
+		anchor += fmt.Sprintf(" rev=%d", rev)
+	}
+	anchor += " -->\n"
+	appendBoard(s.BoardPath, anchor+body+"\n\n> ⚠ 发言中断（"+why+"），以上为已收到的部分内容。\n\n")
+}
+
+// watchStall 停滞检测：发言过程中超过 stallIdle 无任何新内容时，
+// 广播 stall 事件（UI 显示「响应缓慢」而不是像死机一样毫无反馈）。
+// 返回停止函数（调用方 defer，发言结束即停）。
+func watchStall(ctx context.Context, m ModelConfig, hub *hub, timeoutSec int,
+	mu *sync.Mutex, last *time.Time) func() {
+	const stallIdle = 45 * time.Second
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				mu.Lock()
+				idle := time.Since(*last)
+				mu.Unlock()
+				if idle >= stallIdle {
+					hub.publish("stall", map[string]any{
+						"speaker": m.ID, "idleSec": int(idle.Seconds()), "timeoutSec": maxInt(timeoutSec, 30),
+					})
+				}
+			}
+		}
+	}()
+	return func() { close(stop); <-done }
 }
 
 // speakRelay 快速模式单段发言：读黑板 → 段提示词 → speakCoreErr。
@@ -544,7 +611,7 @@ func buildRelayPrompt(m ModelConfig, seg relaySegment, language string, pending 
 	case relayKindChair:
 		b.WriteString(fmt.Sprintf("你是本场的主席，负责第 %d 段收口（共 %d 段）。前面各段发言都在下面。\n", seg.Index, seg.Total+1))
 		b.WriteString("必须严格输出下面五栏，标题逐字照抄：\n\n")
-		b.WriteString("## 最终答案\n（可直接使用，不要写\"以上是讨论结果\"这类套话）\n")
+		b.WriteString("## 最终答案\n（一段可直接使用的清晰结论：明确回答原始问题，整合各方观点，禁止复述讨论过程；不要写\"以上是讨论结果\"这类套话）\n")
 		b.WriteString("## 我改了什么看法\n（采纳了谁、被什么说服；什么都没改就明说）\n")
 		b.WriteString("## 少数派保留意见\n（未被采纳的明确异议，逐条列；没有就写「无」）\n")
 		b.WriteString("## 前提与风险\n（结论成立依赖的条件）\n")
