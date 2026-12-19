@@ -131,4 +131,4 @@ pack.bat     REM 构建 exe + 打包 zip + SHA256
 
 ## 许可
 
-本项目为个人工具，无开源许可。
+本项目按 [Apache License 2.0](LICENSE) 开源。

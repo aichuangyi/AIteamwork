@@ -519,20 +519,20 @@ func spawnApplyHelper(targetExe string) error {
 }
 
 // runUpdaterHelper 助手进程主体：等父进程退出 → 替换 exe → 拉起新版本。
-func runUpdaterHelper(parentPID int, targetExe string) error {
-	if targetExe == "" {
-		exe, err := exePath()
-		if err != nil {
-			return err
-		}
-		targetExe = exe
+// 安全（Codex 审核 P0-1）：忽略 CLI 传入的 targetExe，强制用自身 exe——
+// 任意本地进程都不得借助手把任意路径的 newExe 复制到任意目标（防 exe 替换攻击）。
+// newExe 源始终固定为 pendingExePath()（update\aiteamwork.exe.new），由主进程下载并校验过 sha256。
+func runUpdaterHelper(parentPID int, _ string) error {
+	exe, err := exePath()
+	if err != nil {
+		return err
 	}
 	waitProcessExit(parentPID, 90*time.Second)
 	var lastErr error
 	for i := 0; i < 40; i++ {
-		if err := swapBinary(pendingExePath(), targetExe); err == nil {
+		if err := swapBinary(pendingExePath(), exe); err == nil {
 			_ = clearPendingState()
-			return startDetached(targetExe)
+			return startDetached(exe)
 		} else {
 			lastErr = err
 		}

@@ -30,6 +30,7 @@ function toast(text, warn = false) {
   el.textContent = text;
   el.classList.toggle("warn", warn);
   el.hidden = false;
+  el.onclick = null; // 清除可能残留的「点击重连」处理器，避免旧提示误触发
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { el.hidden = true; }, 2600);
 }
@@ -887,12 +888,23 @@ function openStream() {
   };
   es.onerror = () => {
     // 自动重连与手动重连叠加易失控：关闭后按当前 lastSeq 手动重连，
-    // 最多 5 次、收到新消息即清零；终态事件已由 finishRun 关闭流，不重连
+    // 指数退避（800ms 起翻倍、上限 8s）最多 15 次；终态事件已由 finishRun 关闭流，不重连
     closeStream();
-    if (state.running && state.reconnects < 5) {
-      state.reconnects += 1;
-      setTimeout(openStream, 800);
+    if (!state.running) return;
+    if (state.reconnects >= 15) {
+      // 重连耗尽：不再永久停摆，显示可点击的重连提示，等用户手动恢复
+      toast("连接已断开：点击此处重连", true);
+      clearTimeout(toast._t); // 保持提示可见，等待用户点击
+      $("toast").onclick = () => {
+        $("toast").onclick = null;
+        state.reconnects = 0;
+        openStream();
+      };
+      return;
     }
+    state.reconnects += 1;
+    const delay = Math.min(800 * Math.pow(2, state.reconnects - 1), 8000);
+    setTimeout(openStream, delay);
   };
 }
 

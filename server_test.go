@@ -54,6 +54,7 @@ func TestQuitSignalsRequested(t *testing.T) {
 	mux := newMux(8237)
 	req := httptest.NewRequest(http.MethodPost, "/api/quit", nil)
 	req.Host = "127.0.0.1:8237"
+	req.Header.Set("Origin", "http://127.0.0.1:8237")
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -266,8 +267,9 @@ func TestConfigGetThenKeysPostNoDeadlock(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		postReq := httptest.NewRequest(http.MethodPost, "/api/keys",
+		postReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8237/api/keys",
 			strings.NewReader(`{"keyRef":"model-1","key":"sk-regression"}`))
+		postReq.Header.Set("Origin", "http://127.0.0.1:8237")
 		postW := httptest.NewRecorder()
 		mux.ServeHTTP(postW, postReq)
 	}()
@@ -275,5 +277,49 @@ func TestConfigGetThenKeysPostNoDeadlock(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("POST /api/keys 在 GET /api/config 之后永久阻塞（keysMu 读锁泄漏）")
+	}
+}
+
+// 反向测试（Codex 审核 P0-2）：写端点无 Origin 或跨源 Origin 一律 403；
+// 纯读端点（GET /api/config）不受 Origin 闸门影响。
+func TestRequireSameOriginMissingOrCrossOrigin(t *testing.T) {
+	setKeysPathForTest(t.TempDir())
+	mux := newMux(8237)
+
+	// 无 Origin 的 POST：导航类攻击（<form> 提交）不带 Origin，必须拒绝
+	post := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8237/api/keys",
+		strings.NewReader(`{"keyRef":"model-1","key":"x"}`))
+	postW := httptest.NewRecorder()
+	mux.ServeHTTP(postW, post)
+	if postW.Code != http.StatusForbidden {
+		t.Fatalf("无 Origin 的 POST status = %d, want 403", postW.Code)
+	}
+
+	// 跨源 Origin：来自其他页面的请求必须拒绝
+	cross := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8237/api/keys",
+		strings.NewReader(`{"keyRef":"model-1","key":"x"}`))
+	cross.Header.Set("Origin", "http://evil.example")
+	crossW := httptest.NewRecorder()
+	mux.ServeHTTP(crossW, cross)
+	if crossW.Code != http.StatusForbidden {
+		t.Fatalf("跨源 Origin 的 POST status = %d, want 403", crossW.Code)
+	}
+
+	// 同源 Origin 的 POST 仍然放行（正常 UI 路径不受影响）
+	ok := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8237/api/keys",
+		strings.NewReader(`{"keyRef":"model-1","key":"sk-ok"}`))
+	ok.Header.Set("Origin", "http://127.0.0.1:8237")
+	okW := httptest.NewRecorder()
+	mux.ServeHTTP(okW, ok)
+	if okW.Code != http.StatusOK {
+		t.Fatalf("同源 Origin 的 POST status = %d, want 200", okW.Code)
+	}
+
+	// 纯读端点（GET /api/config）不带 Origin 也应正常放行
+	get := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8237/api/config", nil)
+	getW := httptest.NewRecorder()
+	mux.ServeHTTP(getW, get)
+	if getW.Code != http.StatusOK {
+		t.Fatalf("GET /api/config status = %d, want 200（读端点不受 Origin 闸门影响）", getW.Code)
 	}
 }

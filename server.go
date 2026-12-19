@@ -46,7 +46,11 @@ func newMux(port int) *http.ServeMux {
 
 	// GET /api/config：读配置（附 hasKey 状态；明文 key 永不出现在响应里，§8 闸①）
 	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if r.Method == http.MethodGet {
+			if !allowLocalOnly(w, r, port) {
+				return
+			}
+		} else if !requireSameOrigin(w, r, port) {
 			return
 		}
 		if r.Method == http.MethodPost {
@@ -107,7 +111,7 @@ func newMux(port int) *http.ServeMux {
 
 	// POST /api/keys：保存明文 key 到 keys.dat（仅此入口；M4 起换 DPAPI，接口不变）
 	mux.HandleFunc("/api/keys", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if !requireSameOrigin(w, r, port) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -139,7 +143,7 @@ func newMux(port int) *http.ServeMux {
 
 	// POST /api/models/test：连通性测试（发一句最小请求，返回耗时与回复）
 	mux.HandleFunc("/api/models/test", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if !requireSameOrigin(w, r, port) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -284,7 +288,7 @@ func newMux(port int) *http.ServeMux {
 
 	// POST /api/open-dir：用资源管理器打开配置目录 / 会话目录（绿色版：都在 exe 同级）
 	mux.HandleFunc("/api/open-dir", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if !requireSameOrigin(w, r, port) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -314,7 +318,7 @@ func newMux(port int) *http.ServeMux {
 
 	// POST /api/debate/start：创建会话并启动引擎（relay 接力 / roundtable 圆桌）
 	mux.HandleFunc("/api/debate/start", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if !requireSameOrigin(w, r, port) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -384,7 +388,7 @@ func newMux(port int) *http.ServeMux {
 
 	// POST /api/debate/stop：取消在途请求（context cancel）
 	mux.HandleFunc("/api/debate/stop", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if !requireSameOrigin(w, r, port) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -533,7 +537,7 @@ func newMux(port int) *http.ServeMux {
 
 	// POST /api/quit：干净退出（WebView2 不可用、走系统浏览器回落时的唯一退出入口，P2-5）
 	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if !requireSameOrigin(w, r, port) {
 			return
 		}
 		select {
@@ -560,7 +564,7 @@ func newMux(port int) *http.ServeMux {
 
 	// POST /api/update/download：只下载并落 pending.json（对应「稍后」：下次启动自动装）
 	mux.HandleFunc("/api/update/download", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if !requireSameOrigin(w, r, port) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -588,7 +592,7 @@ func newMux(port int) *http.ServeMux {
 
 	// POST /api/update/apply：「立即升级」——确保包已就绪 → 起 detached 助手 → 本进程 400ms 后退出
 	mux.HandleFunc("/api/update/apply", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if !requireSameOrigin(w, r, port) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -770,6 +774,20 @@ func allowLocalOnly(w http.ResponseWriter, r *http.Request, port int) bool {
 			http.Error(w, "forbidden: origin port mismatch", http.StatusForbidden)
 			return false
 		}
+	}
+	return true
+}
+
+// requireSameOrigin §8 闸②加强（Codex 审核 P0-2）：写操作端点必须携带同源 Origin。
+// 浏览器对跨站 fetch/表单必带 Origin，但导航类攻击（<form> 提交、<img> 触发的 GET）不带；
+// 嵌入 UI 与页面同源，fetch/EventSource 天然带 Origin，故强制要求不伤正常使用。
+func requireSameOrigin(w http.ResponseWriter, r *http.Request, port int) bool {
+	if !allowLocalOnly(w, r, port) {
+		return false
+	}
+	if r.Header.Get("Origin") == "" {
+		http.Error(w, "forbidden: missing Origin on mutating request", http.StatusForbidden)
+		return false
 	}
 	return true
 }
