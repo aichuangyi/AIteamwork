@@ -536,7 +536,10 @@ select {
   border: 1px solid var(--border-2);
   border-radius: 6px;
   box-shadow: 0 4px 16px rgba(0,0,0,.18);
-  width: 300px;
+  /* 宽度跟随所在列（.model-wrap），不超出列宽，避免被 .drawer-body 滚动容器右缘裁剪 */
+  left: 0;
+  top: calc(100% + 4px);
+  width: 100%;
   max-width: 420px;
   padding: 4px 0;
 }

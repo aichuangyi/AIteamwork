@@ -147,8 +147,10 @@ func newMux(port int) *http.ServeMux {
 			return
 		}
 		var body struct {
-			ID  string `json:"id"`
-			Key string `json:"key"` // 可选：UI 测试时随请求发送（消除刚输入 Key 立即点测试的竞态）
+			ID      string `json:"id"`
+			BaseURL string `json:"baseUrl"` // 可选：UI 测试时随请求发送（未保存的地址也生效）
+			Model   string `json:"model"`   // 可选：UI 测试时随请求发送（未保存的模型名也生效）
+			Key     string `json:"key"`    // 可选：UI 测试时随请求发送（消除刚输入 Key 立即点测试的竞态）
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" {
 			writeJSON(w, map[string]any{"ok": false, "error": "需要模型 id"})
@@ -180,6 +182,12 @@ func newMux(port int) *http.ServeMux {
 		}
 		if body.Key != "" {
 			mc2.APIKey = body.Key // UI 测试：优先用请求体里的 Key（刚输入尚未落盘的 Key 也生效）
+		}
+		if body.BaseURL != "" {
+			mc2.BaseURL = body.BaseURL // UI 测试：优先用请求体里的地址（刚修改未保存的地址也生效）
+		}
+		if body.Model != "" {
+			mc2.Model = body.Model // UI 测试：优先用请求体里的模型名（刚修改未保存的模型名也生效）
 		}
 		if mc2.APIKey == "" {
 			writeJSON(w, map[string]any{"ok": false, "error": "未填写 API Key（keys.dat 里无此 keyRef）"})

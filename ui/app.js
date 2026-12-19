@@ -496,7 +496,8 @@ function buildModelRow(m, idx, hasKey) {
     try {
       const r = await api("/api/models/test", {
         method: "POST",
-        body: JSON.stringify({ id: m.id, key: keyVal }),
+        // 随带当前行的地址/模型名/Key：消除「改了未保存就点测试」的竞态（服务端优先用请求体）
+        body: JSON.stringify({ id: m.id, key: keyVal, baseUrl: urlInput.value, model: modelInput.value }),
       });
       if (r.ok) {
         toast(L(`连通正常：${r.reply}（${r.ms}ms，${r.usage.totalTokens} tokens）`,
