@@ -7,4 +7,7 @@ package main
 // v0.10.0 M8 讨论模式双轨（定额四块喂料 + position 字段 + 主席轮换 models[(round-1) mod N] +
 // 主席不投票档阈值 strictMajority(len(present)-1) + Label 拆两行 + drift 机械检测），
 // v0.10.1 去掉两处静态「先填 Key」提示，改为点「开始」时实时校验 Key 数量 + 并行连通性测试，不足弹框并跳模型面板。
-const Version = "0.10.1"
+// v0.10.2 三个实测 bug 修复：① 流式停滞 45s 无新内容广播 stall 事件（界面不再像死机）+ 中断续流内容写黑板；
+// ② 思考内容解析兜底 reasoning_text/thinking 字段（agnes-ai 等中转写法）；③ 结论轮固定由第一个模型汇总，
+// 并强制结构化输出（最终结论/一致/分歧/行动建议），禁止按轮次复述。
+const Version = "0.10.2"
