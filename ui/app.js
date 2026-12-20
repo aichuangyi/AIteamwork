@@ -853,7 +853,8 @@ async function startDebate() {
     state.sessionId = r.sessionID;
     state.running = true;
     $("btnSend").hidden = true;
-    $("btnStop").hidden = false;
+    $("stopRow").hidden = false;
+    $("btnStopTop").hidden = false;
     openStream();
     toast(state.mode === "roundtable" ? "圆桌讨论已开始" : "接力已开始");
   } catch (err) {
@@ -1006,7 +1007,8 @@ function finishRun(status) {
   state.sessionId = null;
   state.viewing = null;
   $("btnSend").hidden = false;
-  $("btnStop").hidden = true;
+  $("stopRow").hidden = true;
+  $("btnStopTop").hidden = true;
   $("btnSend").disabled = false;
   showHome(false);  // 结束态：首页大框隐藏，底栏保留导出/回看入口
   Object.values(state.columns).forEach((c) => {
@@ -1366,7 +1368,8 @@ function newChat() {
   showHome(true);
   $("exportRow").hidden = true;
   $("btnSend").hidden = false;
-  $("btnStop").hidden = true;
+  $("stopRow").hidden = true;
+  $("btnStopTop").hidden = true;
   const q = $("question");
   q.value = "";
   q.style.height = "auto";
@@ -1479,6 +1482,7 @@ function bindUI() {
   $("btnUpdLater").addEventListener("click", doUpdateLater);
   $("btnUpdNow").addEventListener("click", doUpdateNow);
   $("btnStop").addEventListener("click", stopDebate);
+  $("btnStopTop").addEventListener("click", stopDebate);
   $("btnQuit").addEventListener("click", async () => {
     try {
       await api("/api/quit", { method: "POST", body: JSON.stringify({}) });
