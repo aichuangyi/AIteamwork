@@ -26,7 +26,8 @@ import (
 //   2) 用户点「稍后」：只落 pending.json，下次启动在 main 最前面替换并拉起新 exe。
 
 const (
-	updateOwner = "aichuangyi"
+	// 更新源固定 Gitee（用户口径：不再往 GitHub 更新；Gitee 公开仓库匿名 API 可用）。
+	updateOwner = "old_children"
 	updateRepo  = "AIteamwork"
 
 	updateExeEntry   = "aiteamwork.exe"
@@ -37,12 +38,12 @@ const (
 	updateTempZip    = "download.zip"
 )
 
-// updateAPIURL 默认走 GitHub Releases API；测试用 httptest 注入，env 可覆盖。
+// updateAPIURL 默认走 Gitee Releases API；测试用 httptest 注入，env 可覆盖。
 var updateAPIURL = func() string {
 	if v := strings.TrimSpace(os.Getenv("AITEAMWORK_UPDATE_API")); v != "" {
 		return v
 	}
-	return "https://api.github.com/repos/" + updateOwner + "/" + updateRepo + "/releases/latest"
+	return "https://gitee.com/api/v5/repos/" + updateOwner + "/" + updateRepo + "/releases/latest"
 }
 
 // updateRootFn 测试可替换；生产取 exe 同级的 update 目录。
@@ -212,13 +213,12 @@ type releaseInfo struct {
 	Assets     []releaseAsset `json:"assets"`
 }
 
-// checkUpdate 请求 GitHub Releases 最新版本并和当前版本比对。
+// checkUpdate 请求 Gitee Releases 最新版本并和当前版本比对。
 func checkUpdate(ctx context.Context) (*UpdateInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, updateAPIURL(), nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "AIteamwork/"+Version)
 
 	cl := &http.Client{Timeout: 15 * time.Second}
@@ -242,6 +242,10 @@ func checkUpdate(ctx context.Context) (*UpdateInfo, error) {
 		Latest:  strings.TrimPrefix(rel.TagName, "v"),
 		Notes:   strings.TrimSpace(rel.Body),
 		PageURL: rel.HTMLURL,
+	}
+	if info.PageURL == "" {
+		// Gitee Releases API 不返回 html_url，按 tag 拼出页面地址（「查看发行版」按钮用）。
+		info.PageURL = "https://gitee.com/" + updateOwner + "/" + updateRepo + "/releases/tag/" + rel.TagName
 	}
 	if asset, ok := pickAsset(rel.Assets); ok {
 		info.AssetName = asset.Name
