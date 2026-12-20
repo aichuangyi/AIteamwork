@@ -154,7 +154,7 @@ func newMux(port int) *http.ServeMux {
 			ID      string `json:"id"`
 			BaseURL string `json:"baseUrl"` // 可选：UI 测试时随请求发送（未保存的地址也生效）
 			Model   string `json:"model"`   // 可选：UI 测试时随请求发送（未保存的模型名也生效）
-			Key     string `json:"key"`    // 可选：UI 测试时随请求发送（消除刚输入 Key 立即点测试的竞态）
+			Key     string `json:"key"`     // 可选：UI 测试时随请求发送（消除刚输入 Key 立即点测试的竞态）
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" {
 			writeJSON(w, map[string]any{"ok": false, "error": "需要模型 id"})
@@ -224,7 +224,7 @@ func newMux(port int) *http.ServeMux {
 	// POST /api/models/list：拉取 OpenAI 兼容 /models 清单（「模型」面板「拉取清单」用）
 	// 优先用请求体里的 baseUrl/key（允许先拉清单再保存），缺省回退到该模型已存的配置与 Key。
 	mux.HandleFunc("/api/models/list", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if !requireSameOrigin(w, r, port) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -487,7 +487,7 @@ func newMux(port int) *http.ServeMux {
 	// POST /api/export：导出会话（format=paste 可粘贴版 / full 完整记录；§8）。
 	// 会话进行中与结束后都可导出（停止后"导出当前进度"）；服务端同时落盘留档。
 	mux.HandleFunc("/api/export", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		if !requireSameOrigin(w, r, port) {
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -734,6 +734,10 @@ func serveStatic(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(html))
 		return
 	}
+
+	// 非 index 资源同样禁缓存（pi 审核 P2-3）：绿色版单 exe 内嵌 UI，
+	// 更新替换 exe 后若浏览器沿用旧缓存，用户看到的还是旧界面。
+	w.Header().Set("Cache-Control", "no-store")
 	stat, _ := file.Stat()
 	// 开发期热调试友好：每次读盘（M0 规模可忽略）
 	http.ServeContent(w, r, name, stat.ModTime(), file.(io.ReadSeeker))

@@ -134,11 +134,12 @@ func TestExportRoute(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/export",
 			strings.NewReader(`{"sessionID":"`+sid+`","format":"`+format+`"}`))
 		req.Host = "127.0.0.1:8237"
+		req.Header.Set("Origin", "http://127.0.0.1:8237")
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
 		return w.Code, w.Body.String()
-	}
 
+	}
 	// paste：剥锚点、保留问题 + 各方立场
 	code, body := post("paste")
 	if code != http.StatusOK {
@@ -185,6 +186,7 @@ func TestExportRoute(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/export",
 		strings.NewReader(`{"sessionID":"../escape","format":"paste"}`))
 	req.Host = "127.0.0.1:8237"
+	req.Header.Set("Origin", "http://127.0.0.1:8237")
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "非法会话 id") {
@@ -196,6 +198,7 @@ func TestExportRoute(t *testing.T) {
 		strings.NewReader(`{"sessionID":"nope","format":"paste"}`))
 	req.Host = "127.0.0.1:8237"
 	w = httptest.NewRecorder()
+	req.Header.Set("Origin", "http://127.0.0.1:8237")
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "error") {
 		t.Fatalf("不存在会话应返回 error: status=%d body=%s", w.Code, w.Body.String())
@@ -229,6 +232,7 @@ func TestExportPasteIncludesDisclosure(t *testing.T) {
 		strings.NewReader(`{"sessionID":"`+sid+`","format":"paste"}`))
 	req.Host = "127.0.0.1:8238"
 	w := httptest.NewRecorder()
+	req.Header.Set("Origin", "http://127.0.0.1:8238")
 	mux.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("paste export status = %d, body = %s", w.Code, w.Body.String())
@@ -321,5 +325,41 @@ func TestRequireSameOriginMissingOrCrossOrigin(t *testing.T) {
 	mux.ServeHTTP(getW, get)
 	if getW.Code != http.StatusOK {
 		t.Fatalf("GET /api/config status = %d, want 200（读端点不受 Origin 闸门影响）", getW.Code)
+	}
+}
+
+// pi 审核 P1-3：/api/models/list 与 /api/export 同样必须过同源闸门
+// （此前只有 allowLocalOnly，跨源页面可借用户浏览器拉取清单/导出会话）。
+func TestModelsListAndExportRequireSameOrigin(t *testing.T) {
+	setKeysPathForTest(t.TempDir())
+	mux := newMux(8237)
+
+	// /api/models/list：无 Origin → 403
+	noOrigin := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8237/api/models/list",
+		strings.NewReader(`{"id":"model-1"}`))
+	w1 := httptest.NewRecorder()
+	mux.ServeHTTP(w1, noOrigin)
+	if w1.Code != http.StatusForbidden {
+		t.Fatalf("/api/models/list 无 Origin status = %d, want 403", w1.Code)
+	}
+
+	// /api/export：无 Origin → 403
+	exportNoOrigin := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8237/api/export",
+		strings.NewReader(`{"sessionID":"x","format":"paste"}`))
+	w2 := httptest.NewRecorder()
+	mux.ServeHTTP(w2, exportNoOrigin)
+	if w2.Code != http.StatusForbidden {
+		t.Fatalf("/api/export 无 Origin status = %d, want 403", w2.Code)
+	}
+
+	// 同源放行（models/list 走完整链路：清单拉取依赖外部服务，这里只验证闸门通过，
+	// 非 403 即视为闸门放行；失败原因是外部网络时另行断言）
+	okList := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8237/api/models/list",
+		strings.NewReader(`{"id":"model-1"}`))
+	okList.Header.Set("Origin", "http://127.0.0.1:8237")
+	w3 := httptest.NewRecorder()
+	mux.ServeHTTP(w3, okList)
+	if w3.Code == http.StatusForbidden {
+		t.Fatal("/api/models/list 同源 Origin 被误拒")
 	}
 }

@@ -7,9 +7,37 @@ import (
 	"testing"
 )
 
+// dpapiUsable：DPAPI（CryptProtectData）需要交互式桌面会话；无桌面会话
+// （CI/服务上下文）下必失败（pi 审核 P1-2）。探测一次并缓存，不可用则跳过
+// 依赖 DPAPI 的用例，而不是让它们变红。
+var dpapiOnce struct {
+	ok  bool
+	ran bool
+}
+
+func dpapiUsable() bool {
+	if !dpapiOnce.ran {
+		probe, err1 := Protect([]byte("probe"))
+		_, err2 := Unprotect(probe)
+		dpapiOnce.ran = true
+		dpapiOnce.ok = err1 == nil && err2 == nil
+	}
+	return dpapiOnce.ok
+}
+
+// requireDPAPI 跳过依赖交互式桌面的 DPAPI 用例（CI/服务上下文不可用）。
+func requireDPAPI(t *testing.T) {
+	t.Helper()
+	if !dpapiUsable() {
+		t.Skip("DPAPI 不可用（无交互式桌面会话），跳过 keys.dat 加解密用例")
+	}
+}
+
 // TestDPAPIProtectUnprotectRoundtrip：DPAPI 加解密往返一致（§8 M4 验收：
 // 加密后重启能解密）。非 Windows 平台为明文直通降级，同样通过。
 func TestDPAPIProtectUnprotectRoundtrip(t *testing.T) {
+	requireDPAPI(t)
+
 	plain := []byte(`{"model-1":"sk-test-12345678","model-2":"sk-another-abcdefgh"}`)
 	ct, err := Protect(plain)
 	if err != nil {
@@ -32,6 +60,8 @@ func TestDPAPIProtectUnprotectRoundtrip(t *testing.T) {
 
 // TestKeysSaveLoadRoundtrip：saveKeys 加密落盘 → loadKeys 解密回内存。
 func TestKeysSaveLoadRoundtrip(t *testing.T) {
+	requireDPAPI(t)
+
 	dir := t.TempDir()
 	setKeysPathForTest(filepath.Join(dir, "keys.dat"))
 	keysLoadErr = nil
@@ -69,6 +99,8 @@ func TestKeysSaveLoadRoundtrip(t *testing.T) {
 
 // TestKeysLegacyPlaintextMigration：M1–M3 明文 keys.dat 首次加载自动迁移为 DPAPI 密文。
 func TestKeysLegacyPlaintextMigration(t *testing.T) {
+	requireDPAPI(t)
+
 	dir := t.TempDir()
 	setKeysPathForTest(filepath.Join(dir, "keys.dat"))
 	keysLoadErr = nil

@@ -29,7 +29,14 @@ func main() {
 		return
 	}
 
-	port := freePort()
+	// 一次绑定拿到监听器：探测端口再关监听重听存在 TOCTOU 窗口（pi 审核 P2-2），
+	// 期间别的进程可能抢走端口——直接持有 ln 复用，端口从 ln.Addr() 取。
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		showFatal("AIteamwork", fmt.Sprintf("无法绑定本地端口：%v", err))
+		os.Exit(1)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	url := fmt.Sprintf("http://%s/", addr)
 
@@ -40,11 +47,11 @@ func main() {
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		showFatal("AIteamwork", fmt.Sprintf("端口 %s 无法监听：%v", addr, err))
-		os.Exit(1)
-	}
+	go func() {
+		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Printf("[http] %v", err)
+		}
+	}()
 	go func() {
 		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Printf("[http] %v", err)
@@ -82,17 +89,6 @@ func main() {
 		_ = httpSrv.Shutdown(ctx)
 		log.Println("[退出] 已关闭 HTTP 服务，进程结束")
 	}
-}
-
-// freePort 随机挑一个可用端口（绿色版多台机器共存，避免固定端口冲突）。
-func freePort() int {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		showFatal("AIteamwork", fmt.Sprintf("无法绑定临时端口：%v", err))
-		os.Exit(1)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
 }
 
 // waitReady 等待本地服务端口可连接

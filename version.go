@@ -10,5 +10,5 @@ package main
 // v0.10.2 三个实测 bug 修复：① 流式停滞 45s 无新内容广播 stall 事件（界面不再像死机）+ 中断续流内容写黑板；
 // ② 思考内容解析兜底 reasoning_text/thinking 字段（agnes-ai 等中转写法）；③ 结论轮固定由第一个模型汇总，
 // 并强制结构化输出（最终结论/一致/分歧/行动建议），禁止按轮次复述。
-// 更新源从 GitHub 切到 Gitee（用户口径：不再往 GitHub 更新）。
-const Version = "0.10.2"
+// v0.10.3 pi 重新审核修复批次：P0 更新可信度（assets 无 size/sha256 → release body 声明值当信任锚 + body sha 不匹配拒装）；P1 keys 迁移吞错 / DPAPI 测试无桌面会话跳过 / models-list 与 export 补同源闸门 / stall watcher 重试循环内 defer 泄漏；P2 dwmapi.dll 拼写 / 端口 TOCTOU / 静态资源禁缓存 / README 修正。
+const Version = "0.10.3"

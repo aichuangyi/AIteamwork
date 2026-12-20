@@ -227,6 +227,50 @@ func TestDownloadUpdateVerifiesSHA(t *testing.T) {
 	}
 }
 
+func TestParseReleaseMeta(t *testing.T) {
+	body := "### v0.10.3\n\n更新说明\n\nsha256: ABCDEF0123456789\nsize: 3200263\n"
+	sha, size := parseReleaseMeta(body)
+	if sha != "abcdef0123456789" {
+		t.Fatalf("sha 解析不对: %q", sha)
+	}
+	if size != 3200263 {
+		t.Fatalf("size 解析不对: %d", size)
+	}
+	// 大小写不敏感 + 无声明行
+	sha, size = parseReleaseMeta("只有普通文字\nSHA256: deadbeef\n")
+	if sha != "deadbeef" || size != 0 {
+		t.Fatalf("大小写不敏感解析不对: %q %d", sha, size)
+	}
+}
+
+// TestDownloadUpdateEnforcesBodySHA：release body 声明的 sha256 是信任锚——
+// 即使 zip 内 sha256 文件正确，body 声明值不匹配也必须拒绝（pi 审核 P0-2）。
+func TestDownloadUpdateEnforcesBodySHA(t *testing.T) {
+	stubUpdateRoot(t)
+	exeData := []byte("body-anchored-binary")
+	sum := sha256.Sum256(exeData)
+	good := hex.EncodeToString(sum[:])
+	zipBytes := makeUpdateZip(t, exeData, good) // 包内 sha 是对的
+	srv := serveZip(t, zipBytes)
+
+	if _, err := downloadPendingUpdate(context.Background(), &UpdateInfo{
+		Latest: "9.9.9", AssetName: "AIteamwork-v9.9.9.zip", AssetURL: srv.URL,
+		AssetSHA: strings.Repeat("f", 64), // body 声明值错误
+	}); err == nil {
+		t.Fatal("release body sha256 不匹配时应当报错")
+	}
+	if _, err := os.Stat(pendingExePath()); err == nil {
+		t.Fatal("校验失败不应留下待安装程序")
+	}
+	// 声明值正确 → 通过
+	if _, err := downloadPendingUpdate(context.Background(), &UpdateInfo{
+		Latest: "9.9.9", AssetName: "AIteamwork-v9.9.9.zip", AssetURL: srv.URL,
+		AssetSHA: good,
+	}); err != nil {
+		t.Fatalf("body sha 匹配时下载应当成功: %v", err)
+	}
+}
+
 func TestSwapBinary(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "aiteamwork.exe")

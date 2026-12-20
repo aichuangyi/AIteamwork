@@ -2,6 +2,19 @@
 
 
 
+
+## [0.10.3] - pi 重新审核修复批次（P0 更新可信度 / P1 安全加固 / P2 杂项）
+
+### Fixed
+- **P0 更新可信度**：Gitee Releases API 的 assets 不带 `size`/`sha256`（恒 0），更新器此前回退到任意 `.zip`（可能挑中源码包，静默装空包）且 sha 校验在 want 为空时静默跳过。改为：① `pickAsset` 严格匹配 `aiteamwork-v*.zip`；② release body 里发布时声明的 `sha256:` / `size:` 行作为信任锚（`parseReleaseMeta`），下载后 body 声明值与解出的 exe 不一致直接拒装（回归测试 `TestDownloadUpdateEnforcesBodySHA`）
+- **P1 keys.dat 迁移不再吞错**：明文老 keys.dat 迁移重新加密失败时记 `keysLoadErr` 让 UI 提示，不再 `_ = saveKeys()` 静默继续（明文留在磁盘上）
+- **P1 DPAPI 测试环境自适应**：无交互式桌面会话（CI/服务上下文）下 `CryptProtectData` 必失败，`dpapiUsable()` 探测一次后相关用例 `t.Skip` 跳过，不再变红
+- **P1 同源闸门补齐**：`POST /api/models/list` 与 `POST /api/export` 此前只有 `allowLocalOnly`，跨源页面可借用户浏览器拉取清单/导出会话；改为 `requireSameOrigin`（回归测试 `TestModelsListAndExportRequireSameOrigin`）
+- **P1 停滞 watcher 泄漏**：`defer stopStall()` 在重试循环内，前几次尝试的 watcher 留到函数返回、并在后续重试期间用各自的 `lastProgress` 误报「响应缓慢」；改为每次尝试的流结束后立刻 `stopStall()`
+- **P2 `dwmap.dll` 拼写**：DWM 边框色修复此前加载的是不存在的 `dwmap.dll`（死代码，蓝边修复从未生效）；改为 `dwmapi.dll`
+- **P2 端口 TOCTOU**：`freePort()` 探测端口后关闭监听、43 行后再重新 Listen，期间别的进程可能抢走端口；改为一次绑定直接持有 `net.Listener` 复用
+- **P2 静态资源禁缓存**：非 index 资源（JS/CSS）此前无 `Cache-Control`，浏览器启发式缓存可能让更新后仍是旧界面；统一 `no-store`
+- **P2 README**：快速开始版本号 v0.10.1 → v0.10.3；config 示例删除不存在的 `enableRevision` 字段
 ## [0.10.2] - 三处实测修复（停滞反馈 / 思考解析 / 结论清晰）+ 更新源切到 Gitee
 
 ### Changed

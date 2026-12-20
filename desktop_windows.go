@@ -21,7 +21,7 @@ var (
 	procGetClassNameW      = windows.NewLazySystemDLL("user32.dll").NewProc("GetClassNameW")
 	procCreateSolidBrush   = windows.NewLazySystemDLL("gdi32.dll").NewProc("CreateSolidBrush")
 	procSetClassLongPtrW   = windows.NewLazySystemDLL("user32.dll").NewProc("SetClassLongPtrW")
-	// procDwmSetWindowAttribute 移到 applyWindowBorderColor 内局部加载（dwmap.dll 可能不存在）
+	// procDwmSetWindowAttribute 移到 applyWindowBorderColor 内局部加载（dwmapi.dll 可能不存在）
 
 )
 
@@ -121,15 +121,15 @@ func applyWindowBackground(w webview2.WebView) {
 // applyWindowBorderColor 去掉 Windows 11 的 accent 蓝描边：客户区内沿有一圈
 // 系统画的 1px 蓝色边框（浅色模式下灰框+蓝线非常刺眼），用 DWMWA_BORDER_COLOR /
 // DWMWA_VISIBLE_FRAME_BORDER_COLOR 改成与页面底色一致的颜色，视觉上"融进"窗口。
-// dwmap.dll 在部分环境（如 Server Core）不存在，局部加载失败时静默跳过。
+// dwmapi.dll 在部分环境（如 Server Core）不存在，局部加载失败时静默跳过。
 func applyWindowBorderColor(w webview2.WebView) {
 	hwnd := uintptr(w.Window())
 	if hwnd == 0 {
 		return
 	}
-	dwm := windows.NewLazySystemDLL("dwmap.dll")
+	dwm := windows.NewLazySystemDLL("dwmapi.dll")
 	if err := dwm.Load(); err != nil {
-		return // dwmap.dll 不可用，静默降级
+		return // dwmapi.dll 不可用，静默降级
 	}
 	proc := dwm.NewProc("DwmSetWindowAttribute")
 	var color uintptr

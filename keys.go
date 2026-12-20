@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -59,7 +60,11 @@ func loadKeys() error {
 				keysMu.Lock()
 				keysData = m
 				keysMu.Unlock()
-				_ = saveKeys() // 迁移：立即重新加密落盘
+				// 迁移：立即重新加密落盘；失败不再吞掉（pi 审核 P1-1）——
+				// 保留 keysLoadErr 让 UI 提示，避免明文 keys.dat 一直留在磁盘上。
+				if err := saveKeys(); err != nil {
+					keysLoadErr = fmt.Errorf("keys.dat 迁移重新加密失败: %w", err)
+				}
 				return nil
 			}
 		}

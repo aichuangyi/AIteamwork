@@ -64,6 +64,7 @@ type UpdateInfo struct {
 	AssetName      string `json:"assetName"`
 	AssetURL       string `json:"assetUrl"`
 	AssetSize      int64  `json:"assetSize"`
+	AssetSHA       string `json:"assetSha"` // release body 里声明的 zip sha256（发布时写入），作为信任锚
 	PageURL        string `json:"pageUrl"`
 	HasNew         bool   `json:"hasNew"`
 	CanAuto        bool   `json:"canAuto"`
@@ -182,7 +183,9 @@ func havePending() (*PendingUpdate, bool) {
 	return p, true
 }
 
-// pickAsset 在 release 资产里挑出绿色版 zip。
+// pickAsset 在 release 资产里挑出绿色版 zip（严格匹配 aiteamwork-v*.zip）。
+// 不再回退到任意 .zip：Gitee 会自动附带 v<tag>.zip 源码包，里面没有 exe，
+// 挑中它会把「更新失败」变成静默装了个空包（pi 审核 P0-1）。
 func pickAsset(assets []releaseAsset) (releaseAsset, bool) {
 	for _, a := range assets {
 		name := strings.ToLower(a.Name)
@@ -190,12 +193,28 @@ func pickAsset(assets []releaseAsset) (releaseAsset, bool) {
 			return a, true
 		}
 	}
-	for _, a := range assets {
-		if strings.HasSuffix(strings.ToLower(a.Name), ".zip") {
-			return a, true
+	return releaseAsset{}, false
+}
+
+// parseReleaseMeta 从 release body 里解析发布时写入的 zip sha256 与字节数
+// （pi 审核 P0-1：Gitee API 的 assets 不带 size/sha256，信任锚只能放 body）。
+// 约定行：sha256: <hex> 与 size: <bytes>（大小写不敏感）。
+func parseReleaseMeta(body string) (sha string, size int64) {
+	for _, line := range strings.Split(body, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		switch strings.ToLower(fields[0]) {
+		case "sha256:":
+			sha = strings.ToLower(fields[1])
+		case "size:":
+			if n, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
+				size = n
+			}
 		}
 	}
-	return releaseAsset{}, false
+	return sha, size
 }
 
 type releaseAsset struct {
@@ -250,7 +269,11 @@ func checkUpdate(ctx context.Context) (*UpdateInfo, error) {
 	if asset, ok := pickAsset(rel.Assets); ok {
 		info.AssetName = asset.Name
 		info.AssetURL = asset.BrowserDownloadURL
-		info.AssetSize = asset.Size
+		// Gitee API 的 assets 不带 size/sha256（pi 审核 P0-1）：信任锚取 release body
+		// 里发布时写入的声明值；assets.size 恒 0 不可信。
+		bodySHA, bodySize := parseReleaseMeta(rel.Body)
+		info.AssetSize = bodySize
+		info.AssetSHA = bodySHA
 	}
 	cmp := compareVer(info.Latest, Version)
 	info.HasNew = cmp > 0 && !rel.Draft && !rel.Prerelease
@@ -262,8 +285,10 @@ func checkUpdate(ctx context.Context) (*UpdateInfo, error) {
 	return info, nil
 }
 
-// extractAndVerify 从 zip 解出 aiteamwork.exe 到 dest，并用包内 sha256 校验。
-func extractAndVerify(zipPath, dest string) (string, error) {
+// extractAndVerify 从 zip 解出 aiteamwork.exe 到 dest，并用 sha256 校验。
+// expectedSha 为 release body 声明的 zip sha256 信任锚（pi 审核 P0-2）：
+// 提供时必须与包内解出的 exe 一致，校验失败直接报错，不再静默跳过。
+func extractAndVerify(zipPath, dest, expectedSha string) (string, error) {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return "", fmt.Errorf("打开安装包失败: %w", err)
@@ -283,8 +308,8 @@ func extractAndVerify(zipPath, dest string) (string, error) {
 		return "", fmt.Errorf("安装包里没有 %s", updateExeEntry)
 	}
 
-	want := ""
-	if shaEntry != nil {
+	want := strings.ToLower(strings.TrimSpace(expectedSha))
+	if want == "" && shaEntry != nil {
 		rc, err := shaEntry.Open()
 		if err != nil {
 			return "", fmt.Errorf("读取校验值失败: %w", err)
@@ -375,7 +400,7 @@ func downloadPendingUpdate(ctx context.Context, info *UpdateInfo) (*PendingUpdat
 		return nil, err
 	}
 
-	sum, err := extractAndVerify(zipPath, pendingExePath())
+	sum, err := extractAndVerify(zipPath, pendingExePath(), info.AssetSHA)
 	if err != nil {
 		return nil, err
 	}

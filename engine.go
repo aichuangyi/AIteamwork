@@ -391,7 +391,6 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 		muStall := sync.Mutex{}
 		lastProgress := time.Now()
 		stopStall := watchStall(speakCtx, m, hub, timeoutSec, &muStall, &lastProgress)
-		defer stopStall()
 		res, err := adapter.Stream(speakCtx, ChatRequest{
 			System:    systemPrompt,
 			Messages:  []Message{{Role: "user", Content: contextText}},
@@ -409,6 +408,11 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 			lastProgress = time.Now()
 			muStall.Unlock()
 		})
+
+		// 本尝试的流已结束：立刻停掉自己的停滞 watcher（pi 审核 P1-4）。
+		// 不 defer：defer 会留到函数返回，前几次尝试的 watcher 会在后续
+		// 重试期间继续 tick，并用各自的 lastProgress 误报「响应缓慢」。
+		stopStall()
 		if err != nil {
 			// 用户停止：发 stopped 语义事件（终态 stopped 而非 error，§5 用户中断）
 			if speakCtx.Err() == context.Canceled && ctx.Err() != nil {
