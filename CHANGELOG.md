@@ -11,6 +11,10 @@
 - **历史会话「⋯」菜单**：每个会话行右侧新增 `⋯` 按钮，支持行内重命名（Enter 保存 / Esc 取消，写 `meta.json` 的 `question`）、置顶/取消置顶（`meta.json` 的 `pinned`，置顶会话单独分组排最上）、删除（两步确认，删整个会话文件夹）
 - 新增端点：`POST /api/session/{id}/rename`、`POST /api/session/{id}/pin`、`POST /api/session/{id}/delete`（与 `GET /api/session/{id}/board` 合并到同一个 handler 按 method + action 分派）；`GET /api/sessions` 增加 `pinned` 字段并按「置顶优先 + 时间倒序」排序
 
+### Fixed
+- **侧栏收不回 160px（实测 DOM 发现）**：`#sidebar` 是 flex 子项，默认 `min-width:auto`，长问题摘要（`.s-q` nowrap）把 min-content 撑到 400px+，`flex: 0 0 160px` 直接被顶开（窄视口还溢出）。补 `min-width: 0` 后实测侧栏正好 160px、会话行不溢出
+
+
 ## [0.10.5] - 停止按钮修复（用户实测）
 
 ### Fixed

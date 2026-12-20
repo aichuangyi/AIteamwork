@@ -41,6 +41,9 @@ body {
 /* ---------- 左侧栏：品牌 / 新建对话 / 最近会话 / 设置、退出 ---------- */
 #sidebar {
   flex: 0 0 160px;
+  /* min-width:0 必须有：flex 子项默认 min-width:auto，长问题文本（.s-q nowrap）会把
+     min-content 撑到 400px+，侧栏就永远收不回 160px（v0.11.0 实测）。 */
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-2);
