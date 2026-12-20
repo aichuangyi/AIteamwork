@@ -370,9 +370,11 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 	lastErr := ""
 	// accText/accReason 提升到函数级：循环外（中断续流 persistPartial）也要读。
 	// 内容已流出即 break，不会跨尝试累积；无内容失败时它们保持为空。
+	// partialTruncated：本尝试流读取中断（scanner.Err）→ 部分内容落盘时要标「已截断」。
 	var (
-		accText   []string
-		accReason []string
+		accText          []string
+		accReason        []string
+		partialTruncated bool
 	)
 	for attempt := 1; attempt <= maxSpeakAttempts; attempt++ {
 		if attempt > 1 {
@@ -413,10 +415,11 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 		// 不 defer：defer 会留到函数返回，前几次尝试的 watcher 会在后续
 		// 重试期间继续 tick，并用各自的 lastProgress 误报「响应缓慢」。
 		stopStall()
+		partialTruncated = res.Truncated // 流读取中断：部分内容落盘时标「已截断」
 		if err != nil {
 			// 用户停止：发 stopped 语义事件（终态 stopped 而非 error，§5 用户中断）
 			if speakCtx.Err() == context.Canceled && ctx.Err() != nil {
-				persistPartial(s, m, round, rev, joinStrings(accText), joinStrings(accReason), "已停止")
+				persistPartial(s, m, round, rev, joinStrings(accText), joinStrings(accReason), "已停止", partialTruncated)
 				hub.publish("stopped", map[string]any{"speaker": m.ID, "message": "已停止"})
 				return "", "已停止"
 			}
@@ -445,6 +448,7 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 			usage = Usage{
 				PromptTokens:     estimateTokens(systemPrompt + contextText),
 				CompletionTokens: estimateTokens(body),
+				Estimated:        true,
 			}
 			usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 		}
@@ -473,17 +477,18 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 	}
 	// 中断续流：已流出的正文不再静默丢弃——写入黑板并标注中断（导出/回看仍可见）。
 	if len(accText) > 0 || len(accReason) > 0 {
-		persistPartial(s, m, round, rev, joinStrings(accText), joinStrings(accReason), firstNonEmpty(lastErr, "上游连接中断"))
+		persistPartial(s, m, round, rev, joinStrings(accText), joinStrings(accReason), firstNonEmpty(lastErr, "上游连接中断"), partialTruncated)
 	}
 	hub.publish("error", map[string]any{
 		"speaker": m.ID, "message": lastErr, "attempts": maxSpeakAttempts,
+		"truncated": partialTruncated, // 部分内容已落盘且被截断（pi 审核 P3）
 	})
 	return "", lastErr
 }
 
 // persistPartial 中断续流：把已收到的部分内容写入黑板（带中断标注）。
 // 黑板 append-only：中断的发言也是一段完整记录，导出与回看都可见。
-func persistPartial(s *Session, m ModelConfig, round, rev int, text, reason, why string) {
+func persistPartial(s *Session, m ModelConfig, round, rev int, text, reason, why string, truncated bool) {
 	body := text
 	if body == "" {
 		body = reason // 只有思考没有正文时，至少保留思考痕迹
@@ -496,7 +501,11 @@ func persistPartial(s *Session, m ModelConfig, round, rev int, text, reason, why
 		anchor += fmt.Sprintf(" rev=%d", rev)
 	}
 	anchor += " -->\n"
-	appendBoard(s.BoardPath, anchor+body+"\n\n> ⚠ 发言中断（"+why+"），以上为已收到的部分内容。\n\n")
+	note := "\n\n> ⚠ 发言中断（" + why + "），以上为已收到的部分内容。"
+	if truncated {
+		note = "…（已截断）\n\n> ⚠ 输出流被截断（" + why + "），以上为已收到的部分内容。"
+	}
+	appendBoard(s.BoardPath, anchor+body+note+"\n\n")
 }
 
 // watchStall 停滞检测：发言过程中超过 stallIdle 无任何新内容时，

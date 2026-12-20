@@ -1000,6 +1000,7 @@ function handleEvent(e) {
 
 function finishRun(status) {
   closeStream();
+  showPanel(null); // 讨论结束回到讨论区前，先关已打开的面板
   state.running = false;
   state.lastSession = state.sessionId; // 保留：结束后仍可导出/回看
   state.sessionId = null;
@@ -1017,6 +1018,7 @@ function finishRun(status) {
 }
 
 function resetBoard() {
+  showPanel(null); // 与 finishRun 同口径：任何回到主区的路径都先关面板
   showHome(false);  // 回到讨论区：首页大框让位给底栏输入区
   $("columns").innerHTML = "";
   state.columns = {};
@@ -1176,6 +1178,7 @@ function markDone(speaker, usage, chars) {
     state.usage[speaker] = {
       prompt: usage.promptTokens || 0,
       completion: usage.completionTokens || 0,
+      estimated: !!usage.estimated,
     };
     updateCost();
   }
@@ -1184,13 +1187,15 @@ function markDone(speaker, usage, chars) {
 /* ---------- 本场用量（token 统计；费用估算已按用户要求移除） ---------- */
 
 function updateCost() {
-  let prompt = 0, completion = 0;
+  let prompt = 0, completion = 0, anyEst = false;
   for (const u of Object.values(state.usage)) {
     prompt += u.prompt;
     completion += u.completion;
+    if (u.estimated) anyEst = true;
   }
   $("costBar").hidden = prompt + completion === 0;
-  $("tokenText").textContent = `${prompt + completion} tokens（入 ${prompt} / 出 ${completion}）`;
+  $("tokenText").textContent =
+    `${prompt + completion} tokens（入 ${prompt} / 出 ${completion}${anyEst ? "，估算" : ""}）`;
 }
 
 /* ---------- 会话导出（§8 两种格式） ---------- */
@@ -1352,6 +1357,7 @@ function newChat() {
     toast("讨论进行中，先点「停止」再新建对话", true);
     return;
   }
+  showPanel(null); // 先关已打开的模型/设置面板，避免与首页拼接（用户实测 bug）
   closeStream();
   state.sessionId = null;
   state.viewing = null;
@@ -1376,6 +1382,7 @@ async function openSession(sid) {
     toast("讨论进行中，先点「停止」再回看历史会话", true);
     return;
   }
+  showPanel(null); // 回看前先关面板：面板与回看区不能并存
   if (state.viewing === sid && !$("historyView").hidden) return; // 已在该会话上
   let r;
   try {

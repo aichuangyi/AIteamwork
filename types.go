@@ -41,9 +41,10 @@ type Delta struct {
 }
 
 type Usage struct {
-	PromptTokens     int `json:"promptTokens"`
-	CompletionTokens int `json:"completionTokens"`
-	TotalTokens      int `json:"totalTokens"`
+	PromptTokens     int  `json:"promptTokens"`
+	CompletionTokens int  `json:"completionTokens"`
+	TotalTokens      int  `json:"totalTokens"`
+	Estimated        bool `json:"estimated,omitempty"` // true=厂商未返回 usage，按字符粗估（UI 标「估算」）
 }
 
 type Result struct {
@@ -51,6 +52,7 @@ type Result struct {
 	Reasoning    string
 	FinishReason string
 	Usage        Usage
+	Truncated    bool // 流读取中断（scanner.Err）：部分内容已落盘，需标「已截断」
 }
 
 // ChatAdapter 流式接口；M1 只有 openai 实现。

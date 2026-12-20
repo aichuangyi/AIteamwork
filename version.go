@@ -11,4 +11,6 @@ package main
 // ② 思考内容解析兜底 reasoning_text/thinking 字段（agnes-ai 等中转写法）；③ 结论轮固定由第一个模型汇总，
 // 并强制结构化输出（最终结论/一致/分歧/行动建议），禁止按轮次复述。
 // v0.10.3 pi 重新审核修复批次：P0 更新可信度（assets 无 size/sha256 → release body 声明值当信任锚 + body sha 不匹配拒装）；P1 keys 迁移吞错 / DPAPI 测试无桌面会话跳过 / models-list 与 export 补同源闸门 / stall watcher 重试循环内 defer 泄漏；P2 dwmapi.dll 拼写 / 端口 TOCTOU / 静态资源禁缓存 / README 修正。
-const Version = "0.10.3"
+// v0.10.4 pi 审核 P3 打磨项 + 面板/主区布局修复：新建对话/回看/结束先关面板（不再与主区拼接）；adapter 去固定 5min 超时（context 驱动）；
+// 截断落盘标「已截断」+ error 事件 truncated 字段；删除形同虚设的 X-Local-Port 校验；token 估算 UI 标「估算」；CHANGELOG 说明 contextStrategy 升级影响。
+const Version = "0.10.4"

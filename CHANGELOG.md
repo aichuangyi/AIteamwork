@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.10.4] - pi 审核 P3 打磨项 + 面板/主区布局修复
+
+### Fixed
+- **「模型」页点「新建对话」/回看/讨论结束时界面拼接（用户实测）**：`newChat()`、`openSession()`、`finishRun()`、`resetBoard()` 未关闭已打开的模型/设置面板，导致面板与首页/回看区并排显示。四条路径统一先 `showPanel(null)`，右侧主区每次只显示一个完整功能页
+- **adapter 固定 5 分钟超时**：`http.Client{Timeout: 5 * time.Minute}` 可能早于 `speakCtx` 截止触发，被当普通错误重试；改为不设固定超时（请求已绑 `speakCtx`，整体预算由 context 驱动）
+- **截断无提示**：流读取中断（`scanner.Err`）时 `persistPartial` 落盘的部分内容黑板追加「…（已截断）＋⚠ 输出流被截断」标注，`error` 事件带 `truncated` 字段（`Result.Truncated`）
+- **`allowLocalOnly` 的 `X-Local-Port` 校验形同虚设**（缺失即放行，内嵌 UI 也从未发送该头）：删除该头校验，本机来源仅由 Host 白名单 + Origin 同源校验负责（写端点仍走 `requireSameOrigin`）
+
+### Changed
+- **token 用量「估算」标注**：厂商未返回 usage 时按字符粗估的用量带 `estimated` 标记，界面费用条显示「入 X / 出 Y，估算」
+- **`contextStrategy` 升级说明**：代码/新装默认 `digest`（v1.3.3 §3.2 定额四块喂料）；旧绿色版 `config.json` 若显式写着 `"contextStrategy":"full"` 会继续按旧全历史喂料运行，想用新默认请改成 `digest` 或删除该字段
+
+
 
 
 

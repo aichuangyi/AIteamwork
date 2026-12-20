@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 )
 
 // adapter_openai.go：OpenAI 兼容流式 Adapter（§7.4 契约）。
@@ -105,8 +104,9 @@ func (a *openaiAdapter) Stream(ctx context.Context, req ChatRequest, cfg ModelCo
 	}
 
 	client := &http.Client{
-		// 单次发言超时（settings.timeoutSec 由调用方包一层整体超时更稳，这里兜底）
-		Timeout: 5 * time.Minute,
+		// pi 审核 P3：不设固定 Timeout——请求已绑 speakCtx（http.NewRequestWithContext），
+		// 整体超时由调用方 context 驱动。固定 5min 可能在 speakCtx 截止前提前触发，
+		// 把「客户端超时」当普通错误重试，掩盖真实预算耗尽。
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
@@ -170,13 +170,14 @@ func (a *openaiAdapter) Stream(ctx context.Context, req ChatRequest, cfg ModelCo
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return Result{Text: text.String(), Reasoning: reasoning.String()}, err
+		return Result{Text: text.String(), Reasoning: reasoning.String(), Truncated: true}, err
 	}
 	if !gotUsage || usage.TotalTokens == 0 {
 		// 老端点不给 usage：按字符粗估（CJK 约 1 字/token、西文约 4 字符/token），仅供费用条显示
 		usage = Usage{
 			PromptTokens:     estimateTokens(req.System + messageText(req.Messages)),
 			CompletionTokens: estimateTokens(text.String() + reasoning.String()),
+			Estimated:        true,
 		}
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}

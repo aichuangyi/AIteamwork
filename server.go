@@ -754,10 +754,9 @@ func allowLocalOnly(w http.ResponseWriter, r *http.Request, port int) bool {
 		http.Error(w, "forbidden: non-local Host", http.StatusForbidden)
 		return false
 	}
-	if portStr := r.Header.Get("X-Local-Port"); portStr != "" && portStr != fmt.Sprint(port) {
-		http.Error(w, "forbidden: port mismatch", http.StatusForbidden)
-		return false
-	}
+	// pi 审核 P3：X-Local-Port 头已删除——内嵌 UI 从未发送该头，「缺失即放行」
+	// 等于没有校验，反而给虚假安全感。本机来源判定完全由上面的 Host 白名单
+	// 与下面的 Origin 同源校验负责（纵深防御由 requireSameOrigin 对写端点加强）。
 	origin := r.Header.Get("Origin")
 	if origin != "" {
 		// Origin 必须同源（127.0.0.1:<本端口> / localhost:<本端口>）。
