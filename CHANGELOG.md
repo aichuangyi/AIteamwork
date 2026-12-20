@@ -13,6 +13,7 @@
 - **P1 停滞 watcher 泄漏**：`defer stopStall()` 在重试循环内，前几次尝试的 watcher 留到函数返回、并在后续重试期间用各自的 `lastProgress` 误报「响应缓慢」；改为每次尝试的流结束后立刻 `stopStall()`
 - **P2 `dwmap.dll` 拼写**：DWM 边框色修复此前加载的是不存在的 `dwmap.dll`（死代码，蓝边修复从未生效）；改为 `dwmapi.dll`
 - **P2 端口 TOCTOU**：`freePort()` 探测端口后关闭监听、43 行后再重新 Listen，期间别的进程可能抢走端口；改为一次绑定直接持有 `net.Listener` 复用
+- **P2 端口监听去重**：TOCTOU 修复时误留了两个 goroutine 对同一 `net.Listener` 调 `Serve`（并发 Accept 同一监听器）；删除重复的那一份，只保留一个 Serve
 - **P2 静态资源禁缓存**：非 index 资源（JS/CSS）此前无 `Cache-Control`，浏览器启发式缓存可能让更新后仍是旧界面；统一 `no-store`
 - **P2 README**：快速开始版本号 v0.10.1 → v0.10.3；config 示例删除不存在的 `enableRevision` 字段
 ## [0.10.2] - 三处实测修复（停滞反馈 / 思考解析 / 结论清晰）+ 更新源切到 Gitee

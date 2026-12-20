@@ -52,11 +52,6 @@ func main() {
 			log.Printf("[http] %v", err)
 		}
 	}()
-	go func() {
-		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			log.Printf("[http] %v", err)
-		}
-	}()
 
 	log.Printf("[M1] AIteamwork v%s 监听 %s", Version, url)
 
