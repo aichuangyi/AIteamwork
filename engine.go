@@ -241,7 +241,8 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 	}
 
 	// 段1..段N：顺序发言（round=1）。段1 = 开题，其余 = 三小节增删改。
-	hub.publish("round_start", map[string]any{"round": 1, "speakers": modelIDs(models)})
+	// relay=true：UI 用「依次发言」横幅而不是「第 1 轮开始」（快速模式没有轮次概念，v0.11.0）。
+	hub.publish("round_start", map[string]any{"round": 1, "speakers": modelIDs(models), "relay": true})
 	assigned := []ChangeItem{}
 	for i, m := range models {
 		if ctx.Err() != nil {
@@ -271,7 +272,7 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 		// 截断已在 parseRelaySections 内完成，这里才赋号（顺序不能颠倒，见 §4.3）
 		assigned = append(assigned, numberChanges(m.ID, relayLetter(seg.Index), sec.Changes)...)
 	}
-	hub.publish("round_end", map[string]any{"round": 1})
+	hub.publish("round_end", map[string]any{"round": 1, "relay": true})
 
 	if ctx.Err() != nil {
 		mergeMeta(s.Dir, map[string]any{"absent": absent})
@@ -300,7 +301,9 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 	undisposed := []string{}
 	disposals := []ChairDisposal{}
 	chairOK := false
-	hub.publish("round_start", map[string]any{"round": 2, "speakers": []string{chair.ID}})
+	// 快速模式（v0.11.0 用户反馈）：主席收口不再发 round=2 的 round_start/round_end——
+	// 快速模式 = 模型1→模型2→模型3→模型1总结，一轮即结束，不应出现「第 2 轮」横幅。
+	// 黑板锚点仍用 round=2（机读契约：段N+1 主席收口的唯一标识，导出与测试依赖它）。
 	seg := relaySegment{Index: len(models) + 1, Total: len(models), Kind: relayKindChair}
 	body, errMsg := speakRelay(ctx, s, chair, 2, 0, timeoutSec, language, seg, assigned, hub)
 	if errMsg != "" {
@@ -321,7 +324,6 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 		formatNote(chair.ID, notes)
 		hub.publish("final", map[string]any{"speaker": chair.ID})
 	}
-	hub.publish("round_end", map[string]any{"round": 2})
 
 	patch := map[string]any{
 		"relayChanges":     assigned,

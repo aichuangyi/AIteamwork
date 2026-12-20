@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -416,7 +417,7 @@ func newMux(port int) *http.ServeMux {
 		writeJSON(w, map[string]any{"ok": true})
 	})
 
-	// GET /api/sessions：历史会话列表（meta.json 摘要）
+	// GET /api/sessions：历史会话列表（meta.json 摘要；pinned 置顶，v0.11.0）
 	mux.HandleFunc("/api/sessions", func(w http.ResponseWriter, r *http.Request) {
 		if !allowLocalOnly(w, r, port) {
 			return
@@ -428,12 +429,13 @@ func newMux(port int) *http.ServeMux {
 			return
 		}
 		type item struct {
-			ID    string `json:"id"`
-			Dir   string `json:"dir"`
-			Q     string `json:"question"`
-			Mode  string `json:"mode"`
-			Total any    `json:"total"`
-			Time  string `json:"time"`
+			ID     string `json:"id"`
+			Dir    string `json:"dir"`
+			Q      string `json:"question"`
+			Mode   string `json:"mode"`
+			Total  any    `json:"total"`
+			Time   string `json:"time"`
+			Pinned bool   `json:"pinned"`
 		}
 		out := make([]item, 0) // 非 nil，空列表序列化为 [] 而不是 null（前端 .map 依赖数组）
 		for _, e := range entries {
@@ -450,33 +452,90 @@ func newMux(port int) *http.ServeMux {
 				continue
 			}
 			out = append(out, item{
-				ID:    e.Name(),
-				Dir:   filepath.Join(root, e.Name()),
-				Q:     asString(m["question"]),
-				Mode:  asString(m["mode"]),
-				Total: m["total"],
-				Time:  asString(m["startedAt"]),
+				ID:     e.Name(),
+				Dir:    filepath.Join(root, e.Name()),
+				Q:      asString(m["question"]),
+				Mode:   asString(m["mode"]),
+				Total:  m["total"],
+				Time:   asString(m["startedAt"]),
+				Pinned: asBool(m["pinned"]),
 			})
 		}
+		// 置顶优先，其余按时间倒序（前端也排一遍，双保险）
+		sort.SliceStable(out, func(i, j int) bool {
+			if out[i].Pinned != out[j].Pinned {
+				return out[i].Pinned
+			}
+			return sessionTimeOf(out[i].Time) > sessionTimeOf(out[j].Time)
+		})
 		writeJSON(w, out)
 	})
 
-	// GET /api/session/{id}/board：回看会话黑板（board.md 全文；会话结束后也能读，M2 导出的地基，P2-1）
+	// /api/session/{id}/board（GET 回看）+ /api/session/{id}/{rename,pin,delete}（POST 管理）。
+	// 注意：Go ServeMux 对同一 pattern 只保留第一个注册的 handler——
+	// 必须合并成一个，按 method + action 分派，否则 POST 请求会被 GET handler 吃掉。
 	mux.HandleFunc("/api/session/", func(w http.ResponseWriter, r *http.Request) {
-		if !allowLocalOnly(w, r, port) {
+		// 读（回看黑板）走 allowLocalOnly（与旧版一致）；写（rename/pin/delete）必须同源。
+		if r.Method == http.MethodPost {
+			if !requireSameOrigin(w, r, port) {
+				return
+			}
+		} else if !allowLocalOnly(w, r, port) {
 			return
 		}
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/session/"), "/")
-		if len(parts) != 2 || parts[0] == "" || parts[1] != "board" {
+		if len(parts) != 2 || parts[0] == "" {
 			http.NotFound(w, r)
 			return
 		}
-		sid := parts[0]
-		if strings.Contains(sid, "..") || strings.ContainsAny(sid, `\`) {
+		sid, action := parts[0], parts[1]
+		if strings.Contains(sid, "..") || strings.ContainsAny(sid, `/\`) {
 			http.NotFound(w, r)
 			return
 		}
-		data, err := os.ReadFile(filepath.Join(sessionsRootFn(), sid, "board.md"))
+		dir := filepath.Join(sessionsRootFn(), sid)
+		if _, err := os.Stat(dir); err != nil {
+			writeJSON(w, map[string]any{"error": "会话不存在: " + sid})
+			return
+		}
+		if r.Method == http.MethodPost {
+			switch action {
+			case "rename": // 重命名会话（更新 meta.json 的 question）
+				var body struct {
+					Question string `json:"question"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Question) == "" {
+					writeJSON(w, map[string]any{"error": "缺少 question"})
+					return
+				}
+				mergeMeta(dir, map[string]any{"question": strings.TrimSpace(body.Question)})
+				writeJSON(w, map[string]any{"ok": true})
+			case "pin": // 置顶 / 取消置顶
+				var body struct {
+					Pinned bool `json:"pinned"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					writeJSON(w, map[string]any{"error": "请求体解析失败"})
+					return
+				}
+				mergeMeta(dir, map[string]any{"pinned": body.Pinned})
+				writeJSON(w, map[string]any{"ok": true, "pinned": body.Pinned})
+			case "delete": // 删除会话文件夹（meta/board/导出留档都在里面）
+				if err := os.RemoveAll(dir); err != nil {
+					writeJSON(w, map[string]any{"error": "删除失败: " + err.Error()})
+					return
+				}
+				writeJSON(w, map[string]any{"ok": true})
+			default:
+				http.NotFound(w, r)
+			}
+			return
+		}
+		if r.Method != http.MethodGet || action != "board" {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "board.md"))
 		if err != nil {
 			writeJSON(w, map[string]any{"error": "会话不存在或无黑板: " + sid})
 			return
@@ -688,6 +747,25 @@ func asString(v any) string {
 		return s
 	}
 	return ""
+}
+
+// asBool 把 meta 里的布尔值安全取出（JSON 反序列化为 bool）。
+func asBool(v any) bool {
+	if b, ok := v.(bool); ok {
+		return b
+	}
+	return false
+}
+
+// sessionTimeOf 把 meta.startedAt（RFC3339）解析为可比较的 Unix 纳秒；解析失败返回 0。
+func sessionTimeOf(s string) int64 {
+	if s == "" {
+		return 0
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UnixNano()
+	}
+	return 0
 }
 
 func contextWithTimeout(d time.Duration) (context.Context, func()) {

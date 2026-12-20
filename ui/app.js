@@ -917,7 +917,10 @@ function handleEvent(e) {
   const d = e.data || {};
   switch (e.type) {
     case "round_start":
-      if (d.blind) {
+      if (d.relay) {
+        // 快速模式（v0.11.0）：没有轮次概念——模型依次发言，第一个模型总结后结束
+        showRoundBanner(`依次发言 · ${(d.speakers || []).join(" → ")}`);
+      } else if (d.blind) {
         showRoundBanner(`第 ${d.round} 轮 · 盲答（各模型互不可见）`);
       } else if (d.parallel) {
         showRoundBanner(`第 ${d.round} 轮 · 各模型并行发言`);
@@ -981,7 +984,7 @@ function handleEvent(e) {
       markDone(d.speaker, d.usage, d.chars);
       break;
     case "round_end":
-      showRoundBanner(`第 ${d.round} 轮结束`);
+      if (!d.relay) showRoundBanner(`第 ${d.round} 轮结束`); // 快速模式不显示「轮结束」（v0.11.0）
       break;
     case "final":
       showRoundBanner(`综合结论：${d.speaker}`);
@@ -1260,10 +1263,137 @@ function dayBucket(t) {
   return "更早";
 }
 
+let sessionMenuEl = null;
+
+function closeSessionMenu() {
+  if (sessionMenuEl && sessionMenuEl.parentNode) sessionMenuEl.parentNode.removeChild(sessionMenuEl);
+  sessionMenuEl = null;
+}
+
+// 历史会话「⋯」菜单（v0.11.0）：重命名 / 置顶 / 删除。
+// confirmDelete=true 时菜单变成删除确认（两步点击，不弹原生 confirm）。
+function openSessionMenu(anchor, s, confirmDelete) {
+  closeSessionMenu();
+  const menu = document.createElement("div");
+  menu.className = "session-menu";
+  menu.dataset.sid = s.id;
+  const addItem = (label, cls, fn) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "session-menu-item" + (cls ? " " + cls : "");
+    b.textContent = label;
+    b.addEventListener("click", (ev) => { ev.stopPropagation(); fn(); });
+    menu.appendChild(b);
+  };
+  if (confirmDelete) {
+    const title = document.createElement("div");
+    title.className = "session-menu-title";
+    title.textContent = "删除该会话？";
+    menu.appendChild(title);
+    addItem("确认删除（不可恢复）", "danger", () => { closeSessionMenu(); doDeleteSession(s); });
+    addItem("取消", "", () => closeSessionMenu());
+  } else {
+    addItem("重命名", "", () => { closeSessionMenu(); startRenameSession(s); });
+    addItem(s.pinned ? "取消置顶" : "置顶", "", () => { closeSessionMenu(); togglePinSession(s); });
+    addItem("删除", "danger", () => openSessionMenu(anchor, s, true));
+  }
+  document.body.appendChild(menu);
+  const r = anchor.getBoundingClientRect();
+  const mw = menu.offsetWidth, mh = menu.offsetHeight;
+  let left = r.left;
+  if (left + mw > window.innerWidth - 8) left = Math.max(8, window.innerWidth - mw - 8);
+  let top = r.bottom + 4;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 4);
+  menu.style.left = left + "px";
+  menu.style.top = top + "px";
+  sessionMenuEl = menu;
+}
+
+// 行内重命名：把会话按钮临时换成输入框，Enter/失焦保存，Esc 取消
+function startRenameSession(s) {
+  const row = Array.from(document.querySelectorAll(".session-row")).find((r) => r.dataset.sid === s.id);
+  if (!row) return;
+  const btn = row.querySelector(".session-item");
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "s-rename";
+  input.value = s.question || "";
+  input.maxLength = 200;
+  row.insertBefore(input, btn);
+  btn.hidden = true;
+  input.focus();
+  input.select();
+  let done = false;
+  const commit = async (save) => {
+    if (done) return;
+    done = true;
+    const val = input.value.trim();
+    if (save && val && val !== (s.question || "")) {
+      try {
+        const r = await api(`/api/session/${encodeURIComponent(s.id)}/rename`, {
+          method: "POST",
+          body: JSON.stringify({ question: val }),
+        });
+        if (r.error) throw new Error(r.error);
+        s.question = val;
+        toast("已重命名");
+      } catch (err) {
+        toast("重命名失败：" + err.message, true);
+      }
+    }
+    renderSessions();
+  };
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); commit(true); }
+    else if (e.key === "Escape") { e.preventDefault(); commit(false); }
+  });
+  input.addEventListener("blur", () => commit(true));
+}
+
+async function togglePinSession(s) {
+  try {
+    const r = await api(`/api/session/${encodeURIComponent(s.id)}/pin`, {
+      method: "POST",
+      body: JSON.stringify({ pinned: !s.pinned }),
+    });
+    if (r.error) throw new Error(r.error);
+    s.pinned = !!r.pinned;
+    toast(s.pinned ? "已置顶" : "已取消置顶");
+    renderSessions();
+  } catch (err) {
+    toast("操作失败：" + err.message, true);
+  }
+}
+
+async function doDeleteSession(s) {
+  try {
+    const r = await api(`/api/session/${encodeURIComponent(s.id)}/delete`, { method: "POST" });
+    if (r.error) throw new Error(r.error);
+  } catch (err) {
+    toast("删除失败：" + err.message, true);
+    return;
+  }
+  toast("已删除会话");
+  if (state.viewing === s.id) {
+    state.viewing = null;
+    hideHistory();
+    $("columns").hidden = false;
+    $("exportRow").hidden = true;
+    setSessionTitle("");
+  }
+  if (state.lastSession === s.id) state.lastSession = null;
+  await loadSessions();
+}
+
 function renderSessions() {
   const box = $("sessionList");
   if (!box) return;
-  const items = state.sessions.slice().sort((x, y) => sessionTime(y) - sessionTime(x));
+  // 置顶优先，其余按时间倒序（服务端已排，前端再排一遍双保险）
+  const items = state.sessions.slice().sort((x, y) => {
+    if (!!x.pinned !== !!y.pinned) return x.pinned ? -1 : 1;
+    return sessionTime(y) - sessionTime(x);
+  });
   box.innerHTML = "";
   if (!items.length) {
     const empty = document.createElement("div");
@@ -1275,14 +1405,28 @@ function renderSessions() {
   const activeSid = state.viewing || state.sessionId || state.lastSession;
   let lastGroup = null;
   items.forEach((s) => {
-    const g = dayBucket(sessionTime(s));
-    if (g !== lastGroup) {
-      const gh = document.createElement("div");
-      gh.className = "session-group";
-      gh.textContent = g;
-      box.appendChild(gh);
-      lastGroup = g;
+    if (s.pinned) {
+      if (lastGroup !== "__pinned__") {
+        const gh = document.createElement("div");
+        gh.className = "session-group";
+        gh.textContent = "置顶";
+        box.appendChild(gh);
+        lastGroup = "__pinned__";
+      }
+    } else {
+      const g = dayBucket(sessionTime(s));
+      if (g !== lastGroup) {
+        const gh = document.createElement("div");
+        gh.className = "session-group";
+        gh.textContent = g;
+        box.appendChild(gh);
+        lastGroup = g;
+      }
     }
+    const row = document.createElement("div");
+    row.className = "session-row" + (s.pinned ? " pinned" : "");
+    row.dataset.sid = s.id;
+
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "session-item" + (s.id === activeSid ? " active" : "");
@@ -1297,7 +1441,21 @@ function renderSessions() {
     const hhmm = t ? new Date(t).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : "--:--";
     meta.textContent = `${MODE_LABEL[s.mode] || s.mode || "—"} · ${hhmm}`;
     btn.append(q, meta);
-    box.appendChild(btn);
+
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "session-more";
+    more.textContent = "⋯";
+    more.title = "更多操作：重命名 / 置顶 / 删除";
+    more.setAttribute("aria-label", "更多操作：重命名 / 置顶 / 删除");
+    more.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (sessionMenuEl && sessionMenuEl.dataset.sid === s.id) { closeSessionMenu(); return; }
+      openSessionMenu(more, s, false);
+    });
+
+    row.append(btn, more);
+    box.appendChild(row);
   });
 }
 
@@ -1412,6 +1570,13 @@ function bindUI() {
   $("sessionList").addEventListener("click", (e) => {
     const item = e.target.closest(".session-item");
     if (item && item.dataset.sid) openSession(item.dataset.sid);
+  });
+  // 会话「⋯」菜单：点菜单外任意处 / 按 Esc 关闭
+  document.addEventListener("click", (e) => {
+    if (sessionMenuEl && !sessionMenuEl.contains(e.target)) closeSessionMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeSessionMenu();
   });
   // 两个入口两个面板：「模型」只管模型基础信息，「设置」管外观/语言/讨论参数
   $("btnModels").addEventListener("click", () => { showPanel("modelPanel"); renderModels(); });

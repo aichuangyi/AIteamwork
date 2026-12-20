@@ -14,4 +14,6 @@ package main
 // v0.10.4 pi 审核 P3 打磨项 + 面板/主区布局修复：新建对话/回看/结束先关面板（不再与主区拼接）；adapter 去固定 5min 超时（context 驱动）；
 // 截断落盘标「已截断」+ error 事件 truncated 字段；删除形同虚设的 X-Local-Port 校验；token 估算 UI 标「估算」；CHANGELOG 说明 contextStrategy 升级影响。
 // v0.10.5 停止按钮修复（用户实测）：stopRow 父 div 始终 hidden、只切内部 btnStop → 按钮不可见；顶栏加停止按钮。
-const Version = "0.10.5"
+// v0.11.0 用户实测布局与流程反馈：侧栏缩窄至 160px + 会话列表改摘要；历史会话「⋯」菜单（重命名/置顶/删除）；
+// 快速模式去掉「第 2 轮」横幅（模型1→模型2→模型3→模型1总结，一轮结束）；讨论区改横向堆叠卡片（每模型一个全宽卡片依次向下）。
+const Version = "0.11.0"

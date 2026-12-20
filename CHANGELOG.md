@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.11.0] - 布局与快速模式流程（用户实测反馈四项）
+
+### Changed
+- **侧栏缩窄到 160px**：左侧会话列表只显示问题摘要（单行省略）+ 模式/时间，不再塞满讨论内容
+- **讨论区改横向堆叠卡片**：`.columns` 从 grid 三列并排改为 flex 纵向堆叠（每模型一个全宽卡片依次向下，发言顺序一目了然）
+- **快速模式一轮结束**：模型1 开题 → 模型2、3 增删改 → 模型1 主席总结，不再出现「第 2 轮」横幅（`runRelay` 不再发 round=2 的 `round_start`/`round_end`；round 事件带 `relay:true`，UI 横幅改为「依次发言 · 模型1 → 模型2 → 模型3」，也不显示「第 1 轮结束」）
+
+### Added
+- **历史会话「⋯」菜单**：每个会话行右侧新增 `⋯` 按钮，支持行内重命名（Enter 保存 / Esc 取消，写 `meta.json` 的 `question`）、置顶/取消置顶（`meta.json` 的 `pinned`，置顶会话单独分组排最上）、删除（两步确认，删整个会话文件夹）
+- 新增端点：`POST /api/session/{id}/rename`、`POST /api/session/{id}/pin`、`POST /api/session/{id}/delete`（与 `GET /api/session/{id}/board` 合并到同一个 handler 按 method + action 分派）；`GET /api/sessions` 增加 `pinned` 字段并按「置顶优先 + 时间倒序」排序
+
 ## [0.10.5] - 停止按钮修复（用户实测）
 
 ### Fixed
