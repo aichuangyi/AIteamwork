@@ -394,13 +394,14 @@ function renderModels() {
   const hasKeys = cfg.hasKeys || [];
   state.modelKeyInputs = [];
 
-  // 表格：colgroup 固定列宽（命名 / 请求地址 / API Key / 模型名称 / 操作）
-  // v0.11.3 用户实测：命名列原来只给 11% → 窄窗口被压成「模型…」，这里放宽到 17%；
-  // 面板本身窄于 620px 时整表改纵向堆叠（.stacked，见 updateModelTableMode），不再硬挤 5 列。
+  // 表格：colgroup 固定列宽（命名 / 请求地址 / API Key / 模型名称 / 操作 / Max Tokens）
+  // v0.11.3 用户实测：命名列原来只给 11% → 窄窗口被压成「模型…」，这里放宽到 15%；
+  // v0.11.4：新增第 6 列 Max Tokens（思考型模型需调大预算，见默认 8192 说明）。
+  // 面板本身窄于 620px 时整表改纵向堆叠（.stacked，见 updateModelTableMode），不再硬挤 6 列。
   const tbl = document.createElement("table");
   tbl.className = "model-table";
   const colgroup = document.createElement("colgroup");
-  ["17%", "21%", "16%", "28%", "18%"].forEach((w) => {
+  ["15%", "19%", "15%", "24%", "13%", "14%"].forEach((w) => {
     const col = document.createElement("col");
     col.style.width = w;
     colgroup.appendChild(col);
@@ -408,7 +409,7 @@ function renderModels() {
   tbl.appendChild(colgroup);
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  ["命名", "请求地址", "API Key", "模型名称", "操作"].forEach((t) => {
+  ["命名", "请求地址", "API Key", "模型名称", "操作", "Max Tokens"].forEach((t) => {
     const th = document.createElement("th");
     th.textContent = t;
     headRow.appendChild(th);
@@ -603,8 +604,30 @@ function buildModelRow(m, idx, hasKey) {
   tdAct.appendChild(actWrap);
   tr.appendChild(tdAct);
 
+  // 列 6：Max Tokens（数字输入；0/留空 = 用引擎默认 defaultSpeakMaxTokens=8192）
+  // 思考型模型的思考内容计入 max_tokens 预算，预算太小会吃满思考、正文为空而失败（v0.11.4）。
+  const mtInput = document.createElement("input");
+  mtInput.type = "number";
+  mtInput.min = "0";
+  mtInput.step = "1";
+  mtInput.value = String(m.maxTokens || 0);
+  mtInput.placeholder = "0";
+  mtInput.spellcheck = false;
+  mtInput.className = "mono-url";
+  mtInput.title = L("单次发言最大输出 token；0 或留空 = 用引擎默认 8192", "Max output tokens per response; 0 or empty = engine default 8192");
+  mtInput.addEventListener("change", () => {
+    const v = parseInt(mtInput.value || "0", 10);
+    m.maxTokens = (isNaN(v) || v < 0) ? 0 : v;
+    mtInput.value = String(m.maxTokens);
+    saveModels();
+  });
+  const tdMt = document.createElement("td");
+  tdMt.className = "c-mt";
+  tdMt.appendChild(mtInput);
+  tr.appendChild(tdMt);
+
   // 纵向堆叠模式（面板窄 < 620px）下每格显示字段名：CSS ::before 读 data-label
-  const colLabels = [L("命名", "Name"), L("请求地址", "Endpoint"), L("API Key", "API Key"), L("模型名称", "Model"), L("操作", "Actions")];
+  const colLabels = [L("命名", "Name"), L("请求地址", "Endpoint"), L("API Key", "API Key"), L("模型名称", "Model"), L("操作", "Actions"), L("Max Tokens", "Max Tokens")];
   Array.from(tr.children).forEach((td, i) => { td.dataset.label = colLabels[i] || ""; });
   return tr;
 }

@@ -343,6 +343,19 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 // timeoutSec 是整次发言的上限，绝不因重试而重置（否则最坏退化成 timeoutSec×3）。
 const maxSpeakAttempts = 3
 
+// defaultSpeakMaxTokens 单次发言默认最大输出 token。
+// v0.11.4：思考型模型的思考内容计入 max_tokens 预算，旧默认 4096 会被思考
+// 吃满导致正文为空、误判「空响应」后重试失败（用户场景：glm-5.3 等）。
+const defaultSpeakMaxTokens = 8192
+
+// speakMaxTokens 模型配置了 MaxTokens（>0）用模型值，否则用引擎默认。
+func speakMaxTokens(m ModelConfig) int {
+	if m.MaxTokens > 0 {
+		return m.MaxTokens
+	}
+	return defaultSpeakMaxTokens
+}
+
 // speakCore 流式发言核心：拼 prompt（systemPrompt/contextText 由调用方按模式准备）
 // → 流式调用（同一预算内可重试）→ 追加锚点块 → usage 累加。ok=false 表示出错或取消。
 func speakCore(ctx context.Context, s *Session, m ModelConfig, round, rev int, timeoutSec int, language, systemPrompt, contextText string, hub *hub) (string, bool) {
@@ -370,6 +383,8 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 	}
 
 	lastErr := ""
+	// 本次发言的 token 预算：模型级 MaxTokens 优先，0 用引擎默认（v0.11.4）。
+	maxTokens := speakMaxTokens(m)
 	// accText/accReason 提升到函数级：循环外（中断续流 persistPartial）也要读。
 	// 内容已流出即 break，不会跨尝试累积；无内容失败时它们保持为空。
 	// partialTruncated：本尝试流读取中断（scanner.Err）→ 部分内容落盘时要标「已截断」。
@@ -398,7 +413,7 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 		res, err := adapter.Stream(speakCtx, ChatRequest{
 			System:    systemPrompt,
 			Messages:  []Message{{Role: "user", Content: contextText}},
-			MaxTokens: 4096,
+			MaxTokens: maxTokens,
 		}, m, func(d Delta) {
 			if d.Text != "" {
 				accText = append(accText, d.Text)
@@ -442,6 +457,12 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 		}
 		// 上游空响应（200 但正文为空：错误体/拒答）：写空段会假报成功，按失败处理（P2-4，可重试）
 		if res.Text == "" && len(accText) == 0 {
+			if len(accReason) > 0 {
+				// 思考型模型：思考内容吃满了 max_tokens 预算，正文没额度了。
+				// 同预算重试必然再失败，直接给出可操作错误并停止重试（用户可调大该模型 Max Tokens）。
+				lastErr = fmt.Sprintf("思考内容占满 token 预算（max_tokens=%d），未产出正文；请在模型设置中调大该模型的 Max Tokens", maxTokens)
+				break
+			}
 			lastErr = "上游返回空响应（错误体或拒答），本次发言失败"
 			continue
 		}

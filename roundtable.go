@@ -432,7 +432,7 @@ func askVerdictOnce(ctx context.Context, s *Session, m ModelConfig, body string,
 	res, err := adapter.Stream(ctx, ChatRequest{
 		System:    system,
 		Messages:  []Message{{Role: "user", Content: body}},
-		MaxTokens: 1024,
+		MaxTokens: speakMaxTokens(m),
 	}, mc, func(d Delta) {})
 	if err != nil {
 		return nil, err

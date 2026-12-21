@@ -109,7 +109,7 @@ func fillAPIKeys(models []ModelConf) []ModelConfig {
 			ID: m.ID, Name: m.Name, Provider: m.Provider,
 			BaseURL: m.BaseURL, Model: m.Model,
 			Persona: m.Persona, Temp: m.Temp,
-			ContextWindow: m.ContextWindow,
+			ContextWindow: m.ContextWindow, MaxTokens: m.MaxTokens,
 			Caps: Capabilities{
 				SupportsSystem:      m.SupportsSystem,
 				SupportsTemperature: m.SupportsTemperature,

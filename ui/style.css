@@ -582,7 +582,8 @@ select {
 .model-wrap input { flex: 1 1 auto; min-width: 0; }
 .model-table tbody tr:last-child td { border-bottom: none; }
 .model-table input[type="text"],
-.model-table input[type="password"] {
+.model-table input[type="password"],
+.model-table input[type="number"] {
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;

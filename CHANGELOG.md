@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.11.4] - 思考型模型「第一个模型就出错」修复（用户实测）
+
+### Root Cause
+- **不是缓冲区撑爆**：SSE 读取有 4MB scanner 上限，思考内容再多也不会爆内存。真正原因：**思考（reasoning）内容计入 `max_tokens` 预算**，旧代码 `engine.go` 硬编码 `MaxTokens: 4096`，思考型模型（如 glm-5.3）把 4096 全部消耗在思考上，正文 `res.Text == ""` → 命中「上游返回空响应」判定 → `continue` 重试；3 次重试同样失败 → 模型标记缺席，后续发言无法推进。
+
+### Fixed
+- **默认 MaxTokens 4096 → 8192**：`engine.go` 新增 `defaultSpeakMaxTokens = 8192`，`speakCoreErr` 用 `speakMaxTokens(m)` 取值（模型配置了 MaxTokens 用模型值，0 用默认）
+- **思考占满预算不再空转重试**：正文为空但已有思考内容时，给出可操作错误「思考内容占满 token 预算（max_tokens=N），未产出正文；请在模型设置中调大该模型的 Max Tokens」并 `break`（同预算重试必然再失败）；完全无内容（无正文也无思考）仍按「上游返回空响应（错误体或拒答）」`continue` 重试（`retry_absent_test.go` 断言不受影响）
+- **补问表态预算同步**：`roundtable.go` `askVerdictOnce` 原硬编码 `MaxTokens: 1024` 对思考型模型同样会被思考吃满，改用同一预算辅助函数
+
+### Added
+- **模型设置表新增第 6 列「Max Tokens」**：数字输入，范围 256–65536（0/留空 = 用引擎默认 8192），`change` 即保存；`config.go` `ModelConf.MaxTokens`（json `maxTokens`）+ `validateConfig` 范围校验；`keys.go` `fillAPIKeys` 透传；colgroup 重排为 6 列（15%/19%/15%/24%/13%/14%），堆叠模式标签同步，`input[type="number"]` 套用输入框样式
+
 ## [0.11.3] - 模型面板布局修复 + 宽度可调（用户实测）
 
 ### Fixed

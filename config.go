@@ -59,6 +59,7 @@ type ModelConf struct {
 	Persona             string  `json:"persona"` // proposer | reviewer | synthesizer
 	Temp                float64 `json:"temp"`    // -1 = 不发送 temperature
 	ContextWindow       int     `json:"contextWindow"`
+	MaxTokens           int     `json:"maxTokens"` // 单次发言最大输出 token；0 = 用引擎默认（8192）
 	SupportsSystem      bool    `json:"supportsSystem"`
 	SupportsTemperature bool    `json:"supportsTemperature"`
 	HasReasoning        bool    `json:"hasReasoning"`
@@ -206,6 +207,9 @@ func validateConfig(cfg *AppConfig) error {
 		}
 		if strings.TrimSpace(m.Model) == "" {
 			return fmt.Errorf("models[%d].model 不能为空", i)
+		}
+		if m.MaxTokens != 0 && (m.MaxTokens < 256 || m.MaxTokens > 65536) {
+			return fmt.Errorf("models[%d].maxTokens 超出范围（256–65536，0 = 用默认 8192）", i)
 		}
 	}
 	return nil

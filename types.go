@@ -20,6 +20,7 @@ type ModelConfig struct {
 	Persona       string
 	Temp          float64
 	ContextWindow int
+	MaxTokens     int // 单次发言最大输出 token；0 = 用引擎默认（defaultSpeakMaxTokens）
 	Caps          Capabilities
 }
 
