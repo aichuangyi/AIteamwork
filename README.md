@@ -46,7 +46,7 @@
     "maxRounds": 5,
     "language": "zh",
     "language": "zh",
-    "timeoutSec": 120,
+    "timeoutSec": 300,
     "theme": "dark",
     "uiLang": "zh",
     "zoom": "md",

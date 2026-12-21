@@ -79,7 +79,7 @@ func defaultConfig() *AppConfig {
 			Mode: "relay", MaxRounds: 5,
 			TurnOrder: "serial", ContextStrategy: "digest", HistoryTurns: 0,
 			IncludeReasoning: false, Language: "zh",
-			TimeoutSec: 120, Retries: 2,
+			TimeoutSec: 300, Retries: 2,
 			Theme: "dark", UILang: "zh", Zoom: "md",
 			AutoCheckUpdate: boolPtr(true),
 		},

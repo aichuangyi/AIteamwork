@@ -641,7 +641,7 @@ function renderSettings() {
   $("cfgZoom").value = s.zoom || "md";
   $("cfgSidebarCollapsed").checked = !!s.sidebarCollapsed;
   $("cfgAutoUpdate").checked = s.autoCheckUpdate !== false;
-  $("cfgTimeout").value = s.timeoutSec || 120;
+  $("cfgTimeout").value = s.timeoutSec || 300;
   $("cfgMaxRounds").value = s.maxRounds || 5;
   $("cfgLanguage").value = s.language || "zh";
   $("dataDirPath").textContent = cfg.dataDir || "—";
@@ -659,7 +659,7 @@ function syncSettingsFromUI() {
   s.zoom = $("cfgZoom").value || "md";
   s.sidebarCollapsed = $("cfgSidebarCollapsed").checked;
   s.autoCheckUpdate = $("cfgAutoUpdate").checked;
-  s.timeoutSec = parseInt($("cfgTimeout").value, 10) || 120;
+  s.timeoutSec = parseInt($("cfgTimeout").value, 10) || 300;
   s.maxRounds = parseInt($("cfgMaxRounds").value, 10) || 5;
   s.language = $("cfgLanguage").value || "zh";
   return s;
