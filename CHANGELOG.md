@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.3] - 模型面板布局修复 + 宽度可调（用户实测）
+
+### Fixed
+- **模型设置表首列「命名」不再固定 11%**：窄窗口下 11% 只有 ~48px，把「模型 1」压成「模型…」；放宽到 17%，其余列按 21%/16%/28%/18% 重排（仍 `table-layout: fixed`，表格恒等于容器宽）
+- **不再出现横向滚动条**：`.drawer-body { overflow-x: hidden }` + `.model-table td { overflow: hidden }`（超宽内容直接裁剪）+ `.act-wrap { flex-wrap: wrap }`（操作按钮换行而不是顶宽）
+- **长内容只显示核心文字**：表格内 URL / API Key / 模型名输入框单行裁剪并 `text-overflow: ellipsis`，不再整段铺开
+- **窄面板不再硬挤 5 列**：模型面板宽度 < 620px 时表格自动改纵向堆叠（`.model-table.stacked`，每个模型一行变一张小表单，字段名在上、输入框在下，`data-label` 由 JS 写入），窗口尺度变化/打开面板时实时重判（`updateModelTableMode`）
+
+### Added
+- **模型面板宽度可调**：面板左缘新增拖拽分隔条 `#modelResizer`（5px，悬停/拖动高亮），往左拖变宽、往右拖变窄（含 zoom 缩放补偿），范围 360–1600px，松手落盘 `settings.modelWidth`；未设置（0）时保持自适应撑满主区（全屏就用满全屏）
+- `config.go`：`Settings.ModelWidth` + `validateConfig` 范围校验（360–1600，0 = 自适应）；`config_test.go` 新增 `TestValidateConfigModelWidth`（7 子例）
+
 ## [0.11.2] - 侧栏加宽 + 宽度可调（用户实测）
 
 ### Changed

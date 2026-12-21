@@ -36,6 +36,7 @@ type Settings struct {
 	Zoom             string `json:"zoom"`             // sm | md | lg，界面缩放
 	SidebarCollapsed bool   `json:"sidebarCollapsed"` // 启动即折叠左侧栏
 	SidebarWidth     int    `json:"sidebarWidth"`     // 侧栏宽度 px（160–480，默认 240；0 = 用默认）
+	ModelWidth       int    `json:"modelWidth"`       // 模型面板宽度 px（360–1600；0 = 自适应撑满主区）
 	AutoCheckUpdate  *bool  `json:"autoCheckUpdate"`  // nil = 老配置，视为开启；false = 用户主动关闭
 }
 
@@ -180,6 +181,9 @@ func validateConfig(cfg *AppConfig) error {
 	}
 	if cfg.Settings.SidebarWidth != 0 && (cfg.Settings.SidebarWidth < 160 || cfg.Settings.SidebarWidth > 480) {
 		return errors.New("settings.sidebarWidth 超出范围（160–480，0 = 默认 240）")
+	}
+	if cfg.Settings.ModelWidth != 0 && (cfg.Settings.ModelWidth < 360 || cfg.Settings.ModelWidth > 1600) {
+		return errors.New("settings.modelWidth 超出范围（360–1600，0 = 自适应）")
 	}
 	if cfg.Settings.ContextStrategy != "" &&
 		cfg.Settings.ContextStrategy != "digest" && cfg.Settings.ContextStrategy != "full" {

@@ -456,6 +456,24 @@ button { font-family: inherit; }
 /* 面板打开时撑满主区（首页/讨论区已隐藏 → 纯净配置页） */
 .panel-open .drawer { flex: 1 1 auto; }
 
+/* 模型面板宽度可调（v0.11.3 用户实测）：默认不设 modelWidth = 自适应撑满主区（全屏就吃满全屏）；
+   用户拖左缘分隔条后写 settings.modelWidth，JS 给 #modelPanel 加 .model-w-set → 按该宽度显示，
+   max-width:100% 保证永不超出主区（不产生横向滚动条）。 */
+#modelPanel { position: relative; min-width: 0; }
+#modelPanel.model-w-set {
+  flex: 0 0 var(--model-w, 560px);
+  max-width: 100%;
+}
+/* 模型面板左缘拖拽条：拖动调整宽度（360–1600px），松手落盘 settings.modelWidth */
+#modelResizer {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background .12s;
+  z-index: 6;
+}
+#modelResizer:hover, #modelResizer.dragging { background: var(--accent); }
+
 .drawer-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 12px 16px;
@@ -467,6 +485,9 @@ button { font-family: inherit; }
 .drawer-body {
   flex: 1 1 auto;
   overflow-y: auto;
+  /* 横向滚动条一律不出现（用户实测要求）：表格 table-layout:fixed 恒等于容器宽，
+     窄面板走 .model-table.stacked 纵向堆叠，长文本单行裁剪只显示核心部分。 */
+  overflow-x: hidden;
   padding: 14px 16px;
   display: flex; flex-direction: column; gap: 18px;
 }
@@ -554,6 +575,7 @@ select {
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
   min-width: 0;
+  overflow: hidden;      /* 内容超出即裁剪，绝不把表格撑宽 → 没有横向滚动条 */
 }
 .name-wrap { display: flex; flex-direction: column; gap: 5px; }
 .model-wrap { display: flex; align-items: center; gap: 6px; position: relative; }
@@ -566,6 +588,8 @@ select {
   box-sizing: border-box;
   font-size: 12px;
   padding: 6px 8px;
+  /* 长 URL / 长模型名只显示开头一段核心文字，尾部省略（用户实测要求） */
+  text-overflow: ellipsis;
 }
 .model-table .mono-url { font-family: var(--mono); font-size: 11.5px; }
 .model-table .key-wrap { display: flex; align-items: center; gap: 6px; }
@@ -574,11 +598,39 @@ select {
 .model-table .act-wrap {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 6px;
 }
 .model-table button { white-space: nowrap; }
+/* 窄面板（模型面板宽 < 620px）纵向堆叠：每行模型变成一张自适应小表单，
+   字段名在上、输入框在下 —— 窄窗口下也不会把首列压成「模型…」，且没有横向滚动条。
+   JS（updateModelTableMode）按模型面板实测宽度切 .stacked。 */
+.model-table.stacked { display: block; }
+.model-table.stacked colgroup,
+.model-table.stacked thead { display: none; }
+.model-table.stacked tbody,
+.model-table.stacked tr,
+.model-table.stacked td { display: block; width: auto; }
+.model-table.stacked tr {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.model-table.stacked tr:last-child { border-bottom: none; }
+.model-table.stacked td {
+  border-bottom: none;
+  padding: 4px 0;
+  overflow: visible;
+}
+.model-table.stacked td::before {
+  content: attr(data-label);
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.model-table.stacked .act-wrap { justify-content: flex-start; }
 .model-dropdown {
   position: absolute;
   z-index: 100;

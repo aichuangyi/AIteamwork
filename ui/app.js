@@ -239,6 +239,47 @@ async function setSidebarWidth(px, save) {
   }
 }
 
+// ---- 模型面板宽度（v0.11.3 用户实测：左边固定宽度不对、太窄、要可调）----
+// settings.modelWidth（360–1600，0/未设 = 自适应撑满主区）；拖左缘分隔条实时改宽，松手落盘。
+const MODEL_W_MIN = 360, MODEL_W_MAX = 1600;
+let modelDrag = null; // 拖拽中：{ x: 起点 clientX, w: 起点宽度 }
+function applyModelWidth(px) {
+  const panel = $("modelPanel");
+  const v = parseInt(px, 10);
+  if (!v) {   // 0 / NaN → 自适应撑满主区（全屏就吃满全屏）
+    panel.classList.remove("model-w-set");
+    document.documentElement.style.removeProperty("--model-w");
+    return 0;
+  }
+  const w = Math.max(MODEL_W_MIN, Math.min(MODEL_W_MAX, v));
+  document.documentElement.style.setProperty("--model-w", w + "px");
+  panel.classList.add("model-w-set");
+  return w;
+}
+function currentModelWidth() {
+  const panel = $("modelPanel");
+  const v = parseInt(document.documentElement.style.getPropertyValue("--model-w"), 10);
+  if (panel.classList.contains("model-w-set") && !Number.isNaN(v)) return v;
+  return Math.round(panel.getBoundingClientRect().width) || 560;
+}
+async function setModelWidth(px, save) {
+  const w = applyModelWidth(px);
+  updateModelTableMode();
+  if (save && state.config && state.config.settings) {
+    state.config.settings.modelWidth = w;
+    await persistConfig(null, L("模型面板宽度已调整", "Model panel width adjusted"));
+  }
+}
+// 模型面板窄于 620px 时表格改纵向堆叠（按实测宽度切 .stacked，首列不会被压成「模型…」）
+function updateModelTableMode() {
+  const panel = $("modelPanel");
+  if (!panel) return;
+  const narrow = panel.getBoundingClientRect().width < 620;
+  document.querySelectorAll("#modelCards .model-table").forEach((t) => {
+    t.classList.toggle("stacked", narrow);
+  });
+}
+
 function applyPrefs() {
   const s = (state.config && state.config.settings) || {};
   applyTheme(s.theme);
@@ -246,6 +287,7 @@ function applyPrefs() {
   applyLang(s.uiLang);
   applySidebarCollapsed(s.sidebarCollapsed);
   applySidebarWidth(s.sidebarWidth);
+  applyModelWidth(s.modelWidth);
 }
 // 顶栏快捷入口（版本 / 亮暗 / 中英）：点击即时生效并立即落盘，无需再去设置面板保存
 async function quickTheme(next) {
@@ -279,6 +321,7 @@ function showPanel(id) {
   if (open) {
     $("homeBox").hidden = true;
     $("board").hidden = true;
+    updateModelTableMode();   // 面板宽度此时才可测：窄窗口/宽面板决定模型表是表格还是纵向堆叠
   } else {
     showHome(!state.running && !state.viewing); // showHome 内部同步 board 显隐
   }
@@ -352,10 +395,12 @@ function renderModels() {
   state.modelKeyInputs = [];
 
   // 表格：colgroup 固定列宽（命名 / 请求地址 / API Key / 模型名称 / 操作）
+  // v0.11.3 用户实测：命名列原来只给 11% → 窄窗口被压成「模型…」，这里放宽到 17%；
+  // 面板本身窄于 620px 时整表改纵向堆叠（.stacked，见 updateModelTableMode），不再硬挤 5 列。
   const tbl = document.createElement("table");
   tbl.className = "model-table";
   const colgroup = document.createElement("colgroup");
-  ["11%", "23%", "19%", "32%", "15%"].forEach((w) => {
+  ["17%", "21%", "16%", "28%", "18%"].forEach((w) => {
     const col = document.createElement("col");
     col.style.width = w;
     colgroup.appendChild(col);
@@ -382,6 +427,7 @@ function renderModels() {
 
   $("btnAddModel").disabled = cfg_modelCount() >= MAX_MODELS;
   $("modelSavedHint").textContent = "";
+  updateModelTableMode();   // 渲染完按模型面板实测宽度决定是否纵向堆叠
 }
 
 function buildModelRow(m, idx, hasKey) {
@@ -557,6 +603,9 @@ function buildModelRow(m, idx, hasKey) {
   tdAct.appendChild(actWrap);
   tr.appendChild(tdAct);
 
+  // 纵向堆叠模式（面板窄 < 620px）下每格显示字段名：CSS ::before 读 data-label
+  const colLabels = [L("命名", "Name"), L("请求地址", "Endpoint"), L("API Key", "API Key"), L("模型名称", "Model"), L("操作", "Actions")];
+  Array.from(tr.children).forEach((td, i) => { td.dataset.label = colLabels[i] || ""; });
   return tr;
 }
 
@@ -1606,6 +1655,25 @@ function bindUI() {
     $("sideResizer").classList.remove("dragging");
     setSidebarWidth(currentSidebarWidth(), true);
   });
+  // 模型面板宽度拖拽（v0.11.3）：拖左缘分隔条，往左拖变宽、往右拖变窄（面板左缘贴主区左边）
+  $("modelResizer").addEventListener("mousedown", (e) => {
+    modelDrag = { x: e.clientX, w: currentModelWidth() };
+    $("modelResizer").classList.add("dragging");
+    e.preventDefault();
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (!modelDrag) return;
+    const z = parseFloat(getComputedStyle(document.body).zoom) || 1;
+    setModelWidth(Math.round(modelDrag.w - (e.clientX - modelDrag.x) / z), false);
+  });
+  document.addEventListener("mouseup", () => {
+    if (!modelDrag) return;
+    modelDrag = null;
+    $("modelResizer").classList.remove("dragging");
+    setModelWidth(currentModelWidth(), true);
+  });
+  // 窗口尺寸变化时重新判断模型表是否该纵向堆叠（自适应宽度会随窗口变）
+  window.addEventListener("resize", updateModelTableMode);
   $("sessionList").addEventListener("click", (e) => {
     const item = e.target.closest(".session-item");
     if (item && item.dataset.sid) openSession(item.dataset.sid);
