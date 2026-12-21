@@ -120,6 +120,9 @@ body {
   opacity: .55; transition: opacity .12s, background .12s, color .12s;
 }
 .session-row:hover .session-more, .session-more:focus-visible { opacity: 1; }
+/* 进行中任务条目（v0.11.5）：高亮边 + 绿色「进行中」标识，点回任务视图 */
+.session-row.running .session-item { border-color: var(--accent-2); }
+.session-row.running .s-meta { color: var(--accent-2); font-weight: 600; }
 .session-more:hover, .session-more:focus-visible {
   color: var(--text); background: var(--bg-3); border-color: var(--border);
 }

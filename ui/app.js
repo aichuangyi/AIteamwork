@@ -946,6 +946,12 @@ async function startDebate() {
     setSessionTitle(question);
     state.sessionId = r.sessionID;
     state.running = true;
+    // 任务一开始即在左侧栏创建条目（v0.11.5）：进行中随时可点回任务视图
+    state.sessions = [
+      { id: r.sessionID, question, mode: state.mode, time: new Date().toISOString(), running: true },
+      ...state.sessions.filter((s) => s.id !== r.sessionID),
+    ];
+    renderSessions();
     $("btnSend").hidden = true;
     $("stopRow").hidden = false;
     $("btnStopTop").hidden = false;
@@ -1461,6 +1467,10 @@ async function togglePinSession(s) {
 }
 
 async function doDeleteSession(s) {
+  if (state.running && s.id === state.sessionId) {
+    toast("讨论进行中，先点「停止」再删除会话", true);
+    return;
+  }
   try {
     const r = await api(`/api/session/${encodeURIComponent(s.id)}/delete`, { method: "POST" });
     if (r.error) throw new Error(r.error);
@@ -1518,7 +1528,7 @@ function renderSessions() {
       }
     }
     const row = document.createElement("div");
-    row.className = "session-row" + (s.pinned ? " pinned" : "");
+    row.className = "session-row" + (s.pinned ? " pinned" : "") + (s.running ? " running" : "");
     row.dataset.sid = s.id;
 
     const btn = document.createElement("button");
@@ -1531,9 +1541,9 @@ function renderSessions() {
     q.textContent = s.question || "（无问题文本）";
     const meta = document.createElement("span");
     meta.className = "s-meta";
-    const t = sessionTime(s);
-    const hhmm = t ? new Date(t).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : "--:--";
-    meta.textContent = `${MODE_LABEL[s.mode] || s.mode || "—"} · ${hhmm}`;
+    meta.textContent = s.running
+      ? `${MODE_LABEL[s.mode] || s.mode || "—"} · 进行中`
+      : `${MODE_LABEL[s.mode] || s.mode || "—"} · ${hhmm}`;
     btn.append(q, meta);
 
     const more = document.createElement("button");
@@ -1633,6 +1643,17 @@ function newChat() {
 
 async function openSession(sid) {
   if (!sid) return;
+  // 进行中任务：点侧栏条目回到任务视图（只关面板、恢复主区，不打断在途流）
+  if (state.running && sid === state.sessionId) {
+    const s = state.sessions.find((x) => x.id === sid);
+    showPanel(null); // 面板与任务视图互斥：点回任务时先关模型/设置面板
+    hideHistory();
+    showHome(false);
+    $("columns").hidden = false;
+    setSessionTitle((s && s.question) || "");
+    renderSessions();
+    return;
+  }
   if (state.running) {
     toast("讨论进行中，先点「停止」再回看历史会话", true);
     return;
