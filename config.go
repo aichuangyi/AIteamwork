@@ -35,6 +35,7 @@ type Settings struct {
 	UILang           string `json:"uiLang"`           // zh | en，界面语言；独立于 Language（后者是模型发言语言）
 	Zoom             string `json:"zoom"`             // sm | md | lg，界面缩放
 	SidebarCollapsed bool   `json:"sidebarCollapsed"` // 启动即折叠左侧栏
+	SidebarWidth     int    `json:"sidebarWidth"`     // 侧栏宽度 px（160–480，默认 240；0 = 用默认）
 	AutoCheckUpdate  *bool  `json:"autoCheckUpdate"`  // nil = 老配置，视为开启；false = 用户主动关闭
 }
 
@@ -176,6 +177,9 @@ func validateConfig(cfg *AppConfig) error {
 	}
 	if cfg.Settings.TimeoutSec < 10 || cfg.Settings.TimeoutSec > 600 {
 		return errors.New("settings.timeoutSec 超出范围（10–600）")
+	}
+	if cfg.Settings.SidebarWidth != 0 && (cfg.Settings.SidebarWidth < 160 || cfg.Settings.SidebarWidth > 480) {
+		return errors.New("settings.sidebarWidth 超出范围（160–480，0 = 默认 240）")
 	}
 	if cfg.Settings.ContextStrategy != "" &&
 		cfg.Settings.ContextStrategy != "digest" && cfg.Settings.ContextStrategy != "full" {

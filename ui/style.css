@@ -40,17 +40,30 @@ body {
 
 /* ---------- 左侧栏：品牌 / 新建对话 / 最近会话 / 设置、退出 ---------- */
 #sidebar {
-  flex: 0 0 160px;
+  /* 宽度由 JS 把 settings.sidebarWidth 写入 --sidebar-w 变量（默认 240px，v0.11.2 用户实测：160 太窄）；
+     flex-basis 用 var 兜底，未设置时走 240px。 */
+  flex: 0 0 var(--sidebar-w, 240px);
   /* min-width:0 必须有：flex 子项默认 min-width:auto，长问题文本（.s-q nowrap）会把
-     min-content 撑到 400px+，侧栏就永远收不回 160px（v0.11.0 实测）。 */
+     min-content 撑到 400px+，侧栏就永远收不回（v0.11.0 实测）。 */
   min-width: 0;
+  /* 横向滚动条一律不出现：摘要单行截断（.s-q ellipsis），内容绝不撑宽侧栏。 */
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   background: var(--bg-2);
   border-right: 1px solid var(--border);
   min-height: 0;
 }
+/* 侧栏右缘拖拽条：宽度可调（160–480px），拖动即改 settings.sidebarWidth 并落盘 */
+#sideResizer {
+  flex: 0 0 5px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background .12s;
+}
+#sideResizer:hover, #sideResizer.dragging { background: var(--accent); }
 #app.side-collapsed #sidebar { display: none; }
+#app.side-collapsed #sideResizer { display: none; }
 .side-head {
   display: flex; align-items: baseline; gap: 8px;
   padding: 13px 14px 10px;

@@ -218,12 +218,34 @@ function applySidebarCollapsed(flag) {
   $("app").classList.toggle("side-collapsed", !!flag);
 }
 
+// ---- 侧栏宽度（v0.11.2 用户实测：160px 太窄、全屏也窄、且不要横向滚动条）----
+// settings.sidebarWidth（160–480，默认 240）；右缘拖拽条实时调整，松手落盘。
+const SIDE_W_MIN = 160, SIDE_W_MAX = 480, SIDE_W_DEFAULT = 240;
+let sideDrag = null; // 拖拽中：{ x: 起点 clientX, w: 起点宽度 }
+function applySidebarWidth(px) {
+  const w = Math.max(SIDE_W_MIN, Math.min(SIDE_W_MAX, px || SIDE_W_DEFAULT));
+  document.documentElement.style.setProperty("--sidebar-w", w + "px");
+  return w;
+}
+function currentSidebarWidth() {
+  const v = parseInt(document.documentElement.style.getPropertyValue("--sidebar-w"), 10);
+  return Number.isNaN(v) ? SIDE_W_DEFAULT : v;
+}
+async function setSidebarWidth(px, save) {
+  const w = applySidebarWidth(px);
+  if (save && state.config && state.config.settings) {
+    state.config.settings.sidebarWidth = w;
+    await persistConfig(null, L("侧栏宽度已调整", "Sidebar width adjusted"));
+  }
+}
+
 function applyPrefs() {
   const s = (state.config && state.config.settings) || {};
   applyTheme(s.theme);
   applyZoom(s.zoom);
   applyLang(s.uiLang);
   applySidebarCollapsed(s.sidebarCollapsed);
+  applySidebarWidth(s.sidebarWidth);
 }
 // 顶栏快捷入口（版本 / 亮暗 / 中英）：点击即时生效并立即落盘，无需再去设置面板保存
 async function quickTheme(next) {
@@ -1566,6 +1588,23 @@ function bindUI() {
   $("btnNew").addEventListener("click", newChat);
   $("btnSidebar").addEventListener("click", () => {
     $("app").classList.toggle("side-collapsed");
+  });
+  // 侧栏宽度拖拽：mousedown 记录起点 → mousemove 实时改宽（zoom 补偿）→ mouseup 落盘
+  $("sideResizer").addEventListener("mousedown", (e) => {
+    sideDrag = { x: e.clientX, w: currentSidebarWidth() };
+    $("sideResizer").classList.add("dragging");
+    e.preventDefault();
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (!sideDrag) return;
+    const z = parseFloat(getComputedStyle(document.body).zoom) || 1;
+    setSidebarWidth(Math.round(sideDrag.w + (e.clientX - sideDrag.x) / z), false);
+  });
+  document.addEventListener("mouseup", () => {
+    if (!sideDrag) return;
+    sideDrag = null;
+    $("sideResizer").classList.remove("dragging");
+    setSidebarWidth(currentSidebarWidth(), true);
   });
   $("sessionList").addEventListener("click", (e) => {
     const item = e.target.closest(".session-item");
