@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.11.6] - 快速模式 1→2→3→1 流程可见化（用户实测）
+### Fixed
+- **主席收口段独立成卡，不再并进模型 1 的第 1 张卡片**：引擎第 4 段（模型 1 汇总前一轮各模型内容生成最终内容）一直存在，但 UI `ensureColumn` 按 speaker 复用卡片，主席段内容被追加进模型 1 第 1 段卡片，用户只看到 1→2→3 三张卡。v0.11.6 起：`speaker_start` 带 `round>1`（主席段 round=2）时用 `colKey`（speaker + "#chair"）独立建卡，卡名「模型 1 · 综合结论」、绿框高亮；delta / reasoning_delta / speaker_end / stall / retry / 缺席等事件全部按新 key 路由；`resetBoard` / `finishRun` 复位标记
+- **侧栏会话创建时机确认（v0.11.5 已在位）**：点「开始」拿到 `sessionID` 后立即以「进行中」写入 `state.sessions` 并渲染左侧栏，无需等讨论结束、服务端列表刷新后才可见
+### Added
+- **`.column.chair` 绿框样式**：主席收口卡与进行中侧栏条目同色（--accent-2），一眼可辨最终汇总卡
 ## [0.11.5] - 进行中任务在左侧栏可见、随时点回（用户实测）
 
 ### Fixed

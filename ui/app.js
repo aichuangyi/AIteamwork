@@ -19,6 +19,7 @@ const state = {
   viewing: null,       // 正在回看的会话 id（只读）；与会话进行中的 sessionId 互斥
   reconnects: 0, // 重连限流计数：收到新消息才清零（B4）
   columns: {},         // speakerID -> {root, nameEl, stateEl, reasonEl, bodyEl, done}
+  relayChair: false,   // 快速模式：主席（模型 1）收口段进行中——该段独立成卡（v0.11.6）
   usage: {},           // speakerID -> {prompt, completion}
   dupWarnKey: "",      // 上次已提示的同 baseUrl 重复集合（去重，避免无关保存反复弹）
 };
@@ -1046,7 +1047,7 @@ function handleEvent(e) {
       showAbsent(d.absent);
       break;
     case "retry": {
-      const c = state.columns[d.speaker];
+      const c = state.columns[colKey(d.speaker)];
       if (c && c.stateEl) {
         c.stateEl.textContent = `重试 ${d.attempt}/${d.max}（${d.message || ""}）`;
       }
@@ -1061,10 +1062,16 @@ function handleEvent(e) {
       toast(`${d.name || d.speaker} 连续 ${d.rounds} 轮缺席`, true);
       break;
     }
-    case "speaker_start":
-      ensureColumn(d.speaker, d.name, d.round, d.rev);
+    case "speaker_start": {
+      // 快速模式（v0.11.6）：主席收口段（round=2，模型 1 汇总前一轮内容）独立成卡，
+      // 不再追加进模型 1 第 1 段的卡片——用户要看到 1→2→3→1 的完整流程
+      const chair = state.mode === "relay" && d.round > 1;
+      if (chair) state.relayChair = true;
+      const col = ensureColumn(colKey(d.speaker), d.name + (chair ? " · 综合结论" : ""), chair ? 1 : d.round, d.rev);
+      if (chair) col.root.classList.add("chair");
       setActive(d.speaker, true);
       break;
+    }
     case "delta":
       appendBody(d.speaker, d.text);
       break;
@@ -1073,7 +1080,7 @@ function handleEvent(e) {
       break;
     case "stall": {
       // 引擎停滞检测：上游长时间无新内容时显示「响应缓慢」，而不是像死机一样毫无反馈
-      const c = state.columns[d.speaker];
+      const c = state.columns[colKey(d.speaker)];
       if (c && c.stateEl) {
         c.stateEl.textContent = `响应缓慢：${d.idleSec}s 无新内容（超时 ${d.timeoutSec}s）`;
       }
@@ -1109,6 +1116,7 @@ function finishRun(status) {
   state.lastSession = state.sessionId; // 保留：结束后仍可导出/回看
   state.sessionId = null;
   state.viewing = null;
+  state.relayChair = false;
   $("btnSend").hidden = false;
   $("stopRow").hidden = true;
   $("btnStopTop").hidden = true;
@@ -1127,6 +1135,7 @@ function resetBoard() {
   showHome(false);  // 回到讨论区：首页大框让位给底栏输入区
   $("columns").innerHTML = "";
   state.columns = {};
+  state.relayChair = false; // 快速模式主席段标记复位（v0.11.6）
   state.usage = {};
   state.lastSeq = 0;
   $("roundBanner").hidden = true;
@@ -1142,6 +1151,11 @@ function showRoundBanner(text) {
   const b = $("roundBanner");
   b.textContent = text;
   b.hidden = false;
+}
+
+// 快速模式主席段（v0.11.6）：收口段与第 1 段同 speaker，但独立成卡 → 列 key 加后缀
+function colKey(speaker) {
+  return state.relayChair ? speaker + "#chair" : speaker;
 }
 
 function ensureColumn(speaker, name, round, rev) {
@@ -1237,13 +1251,13 @@ function showMinority(list, parkedCount) {
 }
 
 function setActive(speaker, active) {
-  const c = state.columns[speaker];
+  const c = state.columns[colKey(speaker)];
   if (!c) return;
   c.root.classList.toggle("active", active);
   if (!c.done) c.stateEl.textContent = active ? "思考中…" : "发言中…";
 }
 function appendBody(speaker, text) {
-  const c = state.columns[speaker];
+  const c = state.columns[colKey(speaker)];
   if (!c) return;
   c.text += text;
   // 增量渲染：流式期间直接追加文本节点，避免逐 delta 全量 innerHTML 重渲染抖动
@@ -1261,7 +1275,7 @@ function followScroll(el) {
 }
 
 function appendReason(speaker, text) {
-  const c = state.columns[speaker];
+  const c = state.columns[colKey(speaker)];
   if (!c) return;
   if (c.reasonEl.hidden) c.reasonEl.hidden = false;
   if (text) {
@@ -1272,7 +1286,7 @@ function appendReason(speaker, text) {
 }
 
 function markDone(speaker, usage, chars) {
-  const c = state.columns[speaker];
+  const c = state.columns[colKey(speaker)];
   if (!c) return;
   c.done = true;
   c.root.classList.remove("active");
@@ -1920,8 +1934,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
 // 缺席（§3.4）：该列标灰显示「本轮缺席」+ 原因；绝不隐藏该列（隐藏等于悄悄改分母）。
 function markAbsent(speaker, name, message) {
-  ensureColumn(speaker, name, null, null);
-  const c = state.columns[speaker];
+  ensureColumn(colKey(speaker), name, null, null);
+  const c = state.columns[colKey(speaker)];
   if (!c) return;
   if (c.stateEl) c.stateEl.textContent = "本轮缺席";
   if (c.verdictEl) {
