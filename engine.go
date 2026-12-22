@@ -127,6 +127,18 @@ func removeSession(sid string) {
 	delete(sessions, sid)
 }
 
+// isSessionLive 会话是否仍在运行（v0.11.7）：/api/sessions 用它上报实时状态，
+// 前端据此发现「UI 以为在跑、服务端其实已结束」并自愈（不再卡假进行中）。
+func isSessionLive(sid string) bool {
+	s := getSession(sid)
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Status == "running"
+}
+
 // relaySlot 并发会话闸（§14：同时只跑一场）。容量 1，非阻塞抢锁，
 // 拿不到即拒绝新会话，避免两场共用 globalHub 导致事件串味。
 var relaySlot = make(chan struct{}, 1)

@@ -913,6 +913,13 @@ async function startDebate() {
     return;
   }
 
+  // v0.11.7：hasKeys 以服务端 keys.dat 为准刷新（本地缓存可能过期——如 Key 被外部清除），
+  // 保证「可用模型不足 3 个不开跑」的判断基于真实数据。
+  try {
+    const fresh = await api("/api/config");
+    if (fresh && Array.isArray(fresh.hasKeys)) state.config.hasKeys = fresh.hasKeys;
+  } catch (err) { /* 拉取失败退回本地缓存判断 */ }
+
   // 开跑前门槛（取代旧的静态「先填 Key」提示）：至少 3 个模型填了 Key 且测试连通；
   // 不满足则弹框说明明细，「确定」跳模型配置面板
   const btn = $("btnSend");
@@ -960,17 +967,26 @@ async function startDebate() {
     toast(state.mode === "roundtable" ? "圆桌讨论已开始" : "接力已开始");
   } catch (err) {
     $("btnSend").disabled = false;
-    toast("启动失败：" + err.message, true);
+    const msg = (err && err.message) || String(err);
+    // v0.11.7：后端门槛拒绝（<3 个填了 Key 的模型）与前端检查同款弹框——不可错过、绝不开跑
+    if (/至少需要 3/.test(msg)) showKeyCheckModal(msg);
+    else toast("启动失败：" + msg, true);
   }
 }
 
 async function stopDebate() {
   if (!state.sessionId) return;
   try {
-    await api("/api/debate/stop", {
+    const r = await api("/api/debate/stop", {
       method: "POST",
       body: JSON.stringify({ sessionID: state.sessionId }),
     });
+    // v0.11.7：服务端说会话已结束（终态事件曾丢失）→ 本地收尾，UI 不再卡假「进行中」
+    if (r && r.error && /不存在|已结束/.test(r.error)) {
+      toast("会话已结束");
+      reconcileRunning();
+      return;
+    }
     toast("已请求停止");
   } catch (err) {
     toast("停止失败：" + err.message, true);
@@ -989,25 +1005,49 @@ function openStream() {
     handleEvent(e);
   };
   es.onerror = () => {
-    // 自动重连与手动重连叠加易失控：关闭后按当前 lastSeq 手动重连，
-    // 指数退避（800ms 起翻倍、上限 8s）最多 15 次；终态事件已由 finishRun 关闭流，不重连
+    // 自动重连与手动重连叠加易失控：关闭后按当前 lastSeq 手动重连；终态事件已由 finishRun 关闭流，不重连。
+    // v0.11.7：重连前先向服务端核对会话是否还活着——已结束（终态事件丢失 / 会话不存在）就本地收尾，
+    // 不再让 UI 永远卡在「进行中」且无从停止（用户实测：显示一直在进行、实际没进行）。
     closeStream();
     if (!state.running) return;
-    if (state.reconnects >= 15) {
-      // 重连耗尽：不再永久停摆，显示可点击的重连提示，等用户手动恢复
-      toast("连接已断开：点击此处重连", true);
-      clearTimeout(toast._t); // 保持提示可见，等待用户点击
-      $("toast").onclick = () => {
-        $("toast").onclick = null;
-        state.reconnects = 0;
-        openStream();
-      };
-      return;
-    }
-    state.reconnects += 1;
-    const delay = Math.min(800 * Math.pow(2, state.reconnects - 1), 8000);
-    setTimeout(openStream, delay);
+    reconcileRunning().then((ended) => {
+      if (ended || !state.running) return;
+      reconnectStream();
+    });
   };
+}
+
+// 指数退避重连（800ms 起翻倍、上限 8s）最多 15 次；耗尽后显示可点击的重连提示，等用户手动恢复
+function reconnectStream() {
+  if (!state.running) return;
+  if (state.reconnects >= 15) {
+    toast("连接已断开：点击此处重连", true);
+    clearTimeout(toast._t); // 保持提示可见，等待用户点击
+    $("toast").onclick = () => {
+      $("toast").onclick = null;
+      state.reconnects = 0;
+      openStream();
+    };
+    return;
+  }
+  state.reconnects += 1;
+  const delay = Math.min(800 * Math.pow(2, state.reconnects - 1), 8000);
+  setTimeout(openStream, delay);
+}
+
+// v0.11.7：与服务端核对当前会话是否仍在运行；已结束（或不存在）则按终态本地收尾。
+// 返回 true = 已收尾。覆盖场景：断线丢终态事件、会话被服务端提前结束、UI 卡假「进行中」。
+async function reconcileRunning() {
+  if (!state.running || !state.sessionId) return false;
+  try {
+    const list = await api("/api/sessions");
+    const s = (list || []).find((x) => x.id === state.sessionId);
+    if (s && s.running) return false; // 仍在运行：交给重连机制继续
+    finishRun(s && s.status ? s.status : "stopped");
+    return true;
+  } catch (err) {
+    return false; // 服务端不可达：不改状态，避免误杀在途讨论
+  }
 }
 
 function closeStream() {
