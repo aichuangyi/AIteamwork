@@ -45,4 +45,11 @@ package main
 // start 撞「已有一场讨论正在进行」只弹死胡同 toast（UI 不挂到 running 会话，没有停止按钮）。
 // 修复：门槛弹框列出缺 Key 的模型清单；startDebate 加 starting 连点防护；「已有一场讨论正在进行」
 // 拒绝时 attachRunningSession 查 /api/sessions 把 UI 挂到 running 会话（停止按钮立即可用）。
-const Version = "0.11.9"
+// v0.11.10 用户实测反馈：「显示进行中，然后也没动作没显示——之前的版本主窗口还有滚动内容，现在啥也没有」
+// （截图：三张空卡片 + 侧栏绿标进行中）。排查：引擎正常（board/meta 完整跑完）、SSE 正常（curl 收到
+// reasoning_delta）、线上 app.js = 提交版、Chrome 复现渲染管线完全正常——排除渲染代码本身。
+// 根因判定：hub 对慢客户端静默丢帧（publish 的 default 分支丢帧不报错）+ 连接不报错 → onerror 不触发
+// → UI 永远空着；长回答的 markdown 渲染卡住主线程时极易触发。修复：① 引擎 delta 帧合并（≥50ms 一批，
+// 累积不变、仅 publish 节流，大幅减少慢客户端丢帧概率）；② UI 静默断流看门狗：openStream 后 20s 无任何
+// 事件到达即视为断流，按 lastSeq 重连补发（toast「连接停滞，正在补发内容…」），closeStream 同步清看门狗。
+const Version = "0.11.10"

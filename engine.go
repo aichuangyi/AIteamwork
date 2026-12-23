@@ -405,6 +405,25 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 		accReason        []string
 		partialTruncated bool
 	)
+	// v0.11.10 帧合并：上游快时每秒数十个 delta，逐帧 publish 会灌满慢客户端订阅缓冲，
+	// hub 对慢客户端静默丢帧且连接不报错 → UI 卡「进行中」但卡片全空（用户实测）。
+	// 累积（accText/accReason，黑板/partial 语义）不受影响，仅 publish 节流合并（≥50ms 一批）。
+	muC := sync.Mutex{}
+	pendingText, pendingReason := "", ""
+	lastPubAt := time.Now()
+	flushPub := func() {
+		muC.Lock()
+		defer muC.Unlock()
+		if pendingText != "" {
+			hub.publish("delta", map[string]any{"speaker": m.ID, "text": pendingText})
+			pendingText = ""
+		}
+		if pendingReason != "" {
+			hub.publish("reasoning_delta", map[string]any{"speaker": m.ID, "reasoning": pendingReason})
+			pendingReason = ""
+		}
+	}
+	defer flushPub() // 任何返回路径前把尾批发出去（正文完整性优先于事件顺序）
 	for attempt := 1; attempt <= maxSpeakAttempts; attempt++ {
 		if attempt > 1 {
 			hub.publish("retry", map[string]any{
@@ -429,11 +448,31 @@ func speakCoreErr(ctx context.Context, s *Session, m ModelConfig, round, rev int
 		}, m, func(d Delta) {
 			if d.Text != "" {
 				accText = append(accText, d.Text)
-				hub.publish("delta", map[string]any{"speaker": m.ID, "text": d.Text})
+				muC.Lock()
+				pendingText += d.Text
+				muC.Unlock()
 			}
 			if d.Reasoning != "" {
 				accReason = append(accReason, d.Reasoning)
-				hub.publish("reasoning_delta", map[string]any{"speaker": m.ID, "reasoning": d.Reasoning})
+				muC.Lock()
+				pendingReason += d.Reasoning
+				muC.Unlock()
+			}
+			// 节流合并发布：距上次发布 ≥50ms 且有积压就整批发出（见上方 muC 注释）
+			muC.Lock()
+			if time.Since(lastPubAt) >= 50*time.Millisecond && (pendingText != "" || pendingReason != "") {
+				bt, br := pendingText, pendingReason
+				pendingText, pendingReason = "", ""
+				lastPubAt = time.Now()
+				muC.Unlock()
+				if bt != "" {
+					hub.publish("delta", map[string]any{"speaker": m.ID, "text": bt})
+				}
+				if br != "" {
+					hub.publish("reasoning_delta", map[string]any{"speaker": m.ID, "reasoning": br})
+				}
+			} else {
+				muC.Unlock()
 			}
 			muStall.Lock()
 			lastProgress = time.Now()

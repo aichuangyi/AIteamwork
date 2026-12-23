@@ -1081,9 +1081,22 @@ async function stopDebate() {
 }
 
 function openStream() {
+  closeStream();
   const es = new EventSource(`/api/stream?sid=${encodeURIComponent(state.sessionId)}&since=${state.lastSeq}`);
   state.es = es;
+  // v0.11.10 静默断流看门狗：hub 对慢客户端丢帧但连接不报错 → onerror 不触发，
+  // UI 卡「进行中」但卡片全空（用户实测）。无事件 20s 视为断流：按 lastSeq 重连补发。
+  clearTimeout(state.watchdog);
+  state.watchdog = setTimeout(() => {
+    if (!state.running || !state.es) return;
+    closeStream();
+    if (state.lastSeq > 0) { // 有进度却长时间无事件 → 大概率丢帧，force 重连补发
+      toast("连接停滞，正在补发内容…", true);
+      reconnectStream();
+    }
+  }, 20000);
   es.onmessage = (ev) => {
+    clearTimeout(state.watchdog); // 收到事件即重置看门狗（心跳注释行不算事件）
     let e;
     try { e = JSON.parse(ev.data); } catch { return; }
     if (e.seq <= state.lastSeq) return; // P2-2：seq 去重，重连后不重复渲染
@@ -1138,6 +1151,7 @@ async function reconcileRunning() {
 }
 
 function closeStream() {
+  clearTimeout(state.watchdog); // 看门狗随流关闭（v0.11.10）
   if (state.es) { state.es.close(); state.es = null; }
 }
 
