@@ -581,7 +581,10 @@ select {
   min-width: 0;
   overflow: hidden;      /* 内容超出即裁剪，绝不把表格撑宽 → 没有横向滚动条 */
 }
-.name-wrap { display: flex; flex-direction: column; gap: 5px; }
+/* 模型列的 .model-dropdown 是绝对定位浮层：td 的 overflow:hidden 会把清单裁掉
+   （宽面板非堆叠模式下「拉取」后看不到模型清单，v0.11.8 修复）。表格本身是
+   table-layout:fixed，输入框自带 min-width:0 + 省略号，放行模型列不会撑宽表格。 */
+.model-table td.c-model { overflow: visible; }
 .model-wrap { display: flex; align-items: center; gap: 6px; position: relative; }
 .model-wrap input { flex: 1 1 auto; min-width: 0; }
 .model-table tbody tr:last-child td { border-bottom: none; }

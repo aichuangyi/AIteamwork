@@ -33,4 +33,10 @@ package main
 // UI 永远卡 state.running=true（盲目重连 15 次后停摆），且门槛判断依赖本地 hasKeys 缓存。修复：① reconcileRunning——SSE
 // 出错/点停止遇「会话不存在或已结束」时向 /api/sessions 对账，已结束就本地收尾自愈；② /api/sessions 新增 running/status
 // 字段（isSessionLive 内存表实时状态）；③ 开跑前从服务端重取 hasKeys 权威值，后端 <3 Key 拒绝改走弹框——不足 3 个可用模型绝不开跑。
-const Version = "0.11.7"
+// v0.11.8 用户实测修复：「模型名保存了但录入的 API Key 都没了」「拉取模型清单被挡在后面看不到」。
+// 根因排查：保存配置只写 config.json（keyRef），Key 单独存 keys.dat——配置保存不会丢 Key；
+// 真实缺陷是 ① 新增模型 keyRef 按序号生成（model-N），删除再新增会与既有模型撞车互相覆盖；
+// ② Key 输入框无任何「已保存」状态展示，用户误以为 Key 丢了；③ 刚输入未触发 change 的 Key 在
+// 点开始时与权威 hasKeys 刷新存在竞态。修复：keyRef 改用唯一 id；已保存 Key 显示占位提示；
+// 开跑前 flushKeyInputs 先落盘再对账。另修宽面板下拉清单被 td overflow:hidden 裁剪看不到的问题。
+const Version = "0.11.8"

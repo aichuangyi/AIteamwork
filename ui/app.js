@@ -464,6 +464,8 @@ function buildModelRow(m, idx, hasKey) {
   keyInput.className = "mono-url";
   state.modelKeyInputs[idx] = keyInput;
   keyInput.addEventListener("change", () => { saveModels(); });
+  // v0.11.8：Key 已加密保存时给占位提示——一眼能看出「Key 没丢，是已保存状态」
+  if (hasKey) keyInput.placeholder = L("已加密保存（留空 = 不修改）", "Encrypted & saved (blank = keep)");
   const revealBtn = document.createElement("button");
   revealBtn.className = "ghost sm key-reveal";
   revealBtn.type = "button";
@@ -824,6 +826,24 @@ async function saveModels() {
   if (saved) toast(L(`已保存 ${saved} 个 API Key`, `Saved ${saved} API key(s)`));
 }
 
+// flushKeyInputs：把各行当前填入的 Key 立即落盘（开跑门槛前调用）。
+// 消除「刚输入 Key、change 还没触发就点开始」的竞态——服务端 hasKeys 以 keys.dat 为准，
+// 不先冲刷的话刚输入的 Key 会因本地缓存未更新而被门槛误判为「没填 Key」。
+async function flushKeyInputs() {
+  const inputs = state.modelKeyInputs || [];
+  const models = (state.config && state.config.models) || [];
+  for (let i = 0; i < inputs.length; i++) {
+    const v = (inputs[i] ? inputs[i].value : "").trim();
+    if (!v) continue;
+    const m = models[i];
+    if (!m) continue;
+    try {
+      await api("/api/keys", { method: "POST", body: JSON.stringify({ keyRef: m.keyRef, key: v }) });
+      if (Array.isArray(state.config.hasKeys)) state.config.hasKeys[i] = true;
+    } catch (e) { /* 单行失败不阻断开跑（服务端门槛会兜底提示） */ }
+  }
+}
+
 function saveConfig() {
   return persistConfig($("cfgSavedHint"), L("设置已保存", "Settings saved"));
 }
@@ -832,13 +852,14 @@ function addModel() {
   if (!state.config) return;
   if (cfg_modelCount() >= MAX_MODELS) { toast(L("最多 6 个模型", "At most 6 models"), true); return; }
   const n = cfg_modelCount() + 1;
+  const id = `model-${n}-${Date.now().toString(36)}`;
   state.config.models.push({
-    id: `model-${n}-${Date.now().toString(36)}`,
+    id: id,
     name: L(`模型${n}`, `Model ${n}`),
     provider: "openai",
     baseUrl: "https://api.deepseek.com/v1",
     model: "deepseek-chat",
-    keyRef: `model-${n}`,
+    keyRef: id,   // v0.11.8：keyRef 用唯一 id——删除再新增不再与既有模型的 keyRef 撞车
     persona: "member",
     temp: 0.7,
   });
@@ -912,6 +933,9 @@ async function startDebate() {
     toast("配置保存失败：" + err.message, true);
     return;
   }
+
+  // v0.11.8：刚输入、尚未触发 change 落盘的 Key 先冲刷（消除与下方权威 hasKeys 刷新的竞态）
+  await flushKeyInputs();
 
   // v0.11.7：hasKeys 以服务端 keys.dat 为准刷新（本地缓存可能过期——如 Key 被外部清除），
   // 保证「可用模型不足 3 个不开跑」的判断基于真实数据。

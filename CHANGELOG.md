@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.11.8] - API Key 保存状态可见 + 拉取清单被裁剪修复（用户实测）
+### Root Cause
+- **「模型名保存了但 API Key 都没了」排查结论**：保存配置（POST /api/config）只写 config.json（模型名/地址/keyRef），Key 单独加密存 keys.dat——配置保存本身不会丢 Key。真实缺陷有三处：① 新增模型的 keyRef 按序号生成（`model-N`），删除一个模型再新增时 keyRef 与既有模型撞车，两行共用一个 keyRef，保存时互相覆盖，表现为「Key 没了」；② Key 输入框没有任何「已保存」状态展示，Key 明明在 keys.dat 里，用户看到的却是空输入框，误以为没保存成功；③ 刚输入、尚未触发 change 落盘的 Key 在点「开始」时与权威 hasKeys 刷新存在竞态，可能被门槛误判为「没填 Key」
+- **「拉取模型清单被挡在后面看不到」根因**：`.model-table td` 的 `overflow:hidden`（为防表格撑宽而加）把模型列里绝对定位的 `.model-dropdown` 清单整个裁掉——v0.11.3 模型面板改宽（>620px 非堆叠模式）后暴露，窄面板堆叠模式因 td 放行 overflow:visible 才看得到
+### Fixed
+- **keyRef 唯一化**：新增模型 keyRef 改用唯一 id（`model-N-<ts>`），删除再新增不再与既有模型撞车覆盖 Key（旧条目 keyRef 保持不动，历史 Key 不受影响）
+- **Key 已保存状态可见**：模型面板 Key 输入框在已加密保存时显示占位「已加密保存（留空 = 不修改）」——一眼看出 Key 没丢、是已保存状态
+- **开跑前 Key 冲刷**：`startDebate` 保存配置后、调权威 hasKeys 之前先 `flushKeyInputs()` 把各行当前填入的 Key 立即落盘，消除「刚输入 Key 就点开始」的竞态
+- **拉取清单不再被裁剪**：`.model-table td.c-model` 放行 `overflow:visible`（表格本身 table-layout:fixed、输入框自带省略号，放行模型列不会撑宽表格），宽面板下「拉取」后模型清单正常弹出
+
 ## [0.11.7] - 「没配模型也显示进行中、停止按钮找不到」修复（用户实测）
 ### Root Cause
 - **假「进行中」卡死路径**：SSE 断线且终态事件丢失（或会话在服务端提前结束/不存在）时，旧逻辑只会盲目重连 15 次后停在「连接已断开」提示——`state.running` 永远为 true、侧栏一直绿标「进行中」、讨论区空白像「实际没进行」；此时点停止还会得到「会话不存在或已结束」错误且界面毫无反应。
