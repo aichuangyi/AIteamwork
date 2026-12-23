@@ -52,4 +52,10 @@ package main
 // → UI 永远空着；长回答的 markdown 渲染卡住主线程时极易触发。修复：① 引擎 delta 帧合并（≥50ms 一批，
 // 累积不变、仅 publish 节流，大幅减少慢客户端丢帧概率）；② UI 静默断流看门狗：openStream 后 20s 无任何
 // 事件到达即视为断流，按 lastSeq 重连补发（toast「连接停滞，正在补发内容…」），closeStream 同步清看门狗。
-const Version = "0.11.10"
+// v0.11.11 用户实测反馈：「三个模型均测试联通，但随便问一个问题直接报错」（截图 toast「启动失败：hhmm没定义」）。
+// 排查：会话 20261224-062752-1 实际完整跑完（status=done、三模型全发言、主席 ok）——引擎无故障；
+// 真凶在 UI：renderSessions 侧栏条目 meta 行误写未定义变量 hhmm（v0.11.0 引入）——只要侧栏存在
+// 任意一条历史会话，模板字面量求值即抛 ReferenceError；startDebate 的 catch 把它变成「启动失败」红 toast，
+// 且 openStream 未执行——服务端照常开跑，UI 却没进运行态（无停止按钮、无流、卡片不出现）。
+// 修复：新增 sessionClock(s)（HH:mm）替换 hhmm；侧栏历史会话正常渲染，「随便问」不再报错。
+const Version = "0.11.11"

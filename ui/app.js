@@ -1505,6 +1505,18 @@ function sessionTime(s) {
   return Number.isNaN(p) ? 0 : p;
 }
 
+// 会话时钟：侧栏条目右侧的 HH:mm（v0.11.11：此前误写为未定义的 hhmm → ReferenceError，
+// 侧栏一旦有历史会话，renderSessions 直接抛错；startDebate 的 catch 把它变成
+// 「启动失败：hhmm is not defined」红 toast，且 openStream 未执行——服务端照常开跑，
+// UI 却没进运行态（用户实测「随便问一个问题直接报错」，会话实际完整跑完）。
+function sessionClock(s) {
+  const t = sessionTime(s);
+  if (!t) return "";
+  const d = new Date(t);
+  const p = (n) => String(n).padStart(2, "0");
+  return p(d.getHours()) + ":" + p(d.getMinutes());
+}
+
 function dayBucket(t) {
   if (!t) return "更早";
   const d = new Date(t);
@@ -1698,7 +1710,7 @@ function renderSessions() {
     meta.className = "s-meta";
     meta.textContent = s.running
       ? `${MODE_LABEL[s.mode] || s.mode || "—"} · 进行中`
-      : `${MODE_LABEL[s.mode] || s.mode || "—"} · ${hhmm}`;
+      : `${MODE_LABEL[s.mode] || s.mode || "—"} · ${sessionClock(s)}`;
     btn.append(q, meta);
 
     const more = document.createElement("button");

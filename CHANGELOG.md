@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.11.11] - 「随便问一个问题直接报错」修复（用户实测）
+### Root Cause
+- **「三个模型均测试联通，但随便问一个问题直接报错」（截图 toast「启动失败：hhmm没定义」）排查**：会话 `20261224-062752-1`（接力模式）实际**完整跑完**——`meta.json` status=done、三模型全发言、主席段 ok=true、board.md 齐全，引擎无故障。真凶在 UI：`renderSessions`（侧栏会话列表）条目 meta 行误写**未定义变量 `hhmm`**（v0.11.0 会话列表功能引入）——只要侧栏存在任意一条历史（非进行中）会话，模板字面量求值即抛 `ReferenceError: hhmm is not defined`；该异常从 `startDebate` 第 1007 行的 `renderSessions()` 抛出、被 catch 捕获后变成红色「启动失败：hhmm is not defined」toast，且 `openStream()`（其后一行）从未执行——服务端照常开跑并跑完会话，UI 却没进入运行态（无停止按钮、无 SSE 流、卡片不出现）。「随便」二字也吻合：没有历史会话时 forEach 体不执行、不报错，有历史就必现。
+### Fixed
+- **新增 `sessionClock(s)` 替换未定义的 `hhmm`**：侧栏条目右侧时间改为「HH:mm」（由 `sessionTime` 解析 meta.startedAt / 会话 id，回退空串不渲染时间），历史会话正常渲染，`startDebate` 不再抛错，开跑后正常进入运行态（停止按钮、流、卡片齐全）
 ## [0.11.10] - 「显示进行中但主窗口空卡片」修复（用户实测）
 ### Root Cause
 - **「显示进行中，然后也没动作没显示，之前的版本主窗口还有滚动内容，现在啥也没有」排查**：截图三张空卡片 + 侧栏绿标「进行中」。逐项排除：引擎正常（会话 board/meta 完整跑完、三模型全发言 + 主席段 done）；SSE 正常（curl 直连收到 reasoning_delta，字节干净）；线上 app.js = 提交版；Chrome 复现（stub SSE + 真实 UI）渲染管线完全正常——排除渲染代码本身。
