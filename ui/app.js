@@ -10,6 +10,7 @@ const state = {
   config: null,        // {version, settings, models, hasKeys}
   running: false,
   checking: false,     // 点「开始」后正在做开跑门槛检查（Key 数量 + 连通性测试）
+  starting: false,     // v0.11.9：startDebate 异步执行中（连点防护）
   mode: "relay",       // 当前讨论模式：relay 接力 / roundtable 圆桌
   es: null,            // EventSource
   sessionId: null,
@@ -898,10 +899,22 @@ async function checkReadyToStart() {
   const hasKeys = cfg.hasKeys || [];
   const ready = models.filter((m, i) => hasKeys[i] === true);
   if (ready.length < MIN_MODELS) {
-    return L(
-      `先在「模型」面板填好至少 ${MIN_MODELS} 个模型的 API Key（当前只有 ${ready.length} 个）。`,
-      `Fill API keys for at least ${MIN_MODELS} models in the Models panel (${ready.length} filled so far).`
-    );
+    // v0.11.9：不只说数量——列出缺 Key 的模型，用户知道该补哪一个
+    const missing = models
+      .filter((m, i) => hasKeys[i] !== true)
+      .map((m) => (m.name || m.id) + (m.model ? `（${m.model}）` : ""));
+    const lines = [
+      L(
+        `还不能开始：至少需要 ${MIN_MODELS} 个填了 API Key 的模型，当前只有 ${ready.length} 个。`,
+        `Cannot start yet: API keys are required for at least ${MIN_MODELS} models (${ready.length} filled).`
+      ),
+    ];
+    if (missing.length) {
+      lines.push(L("缺少 Key 的模型：", "Models missing keys:"));
+      missing.forEach((name) => lines.push(`· ${name}`));
+    }
+    lines.push(L("点「确定」到「模型」面板补填。", "Click OK to open the Models panel and fill in keys."));
+    return lines.join("\n");
   }
   const results = await Promise.all(ready.map(testModelConn));
   const okCount = results.filter((r) => r.ok).length;
@@ -922,8 +935,16 @@ async function checkReadyToStart() {
 
 async function startDebate() {
   const question = $("question").value.trim();
-  if (!question) return;
-  if (state.running || state.checking) return;
+  if (state.running || state.checking || state.starting) return;
+  state.starting = true; // v0.11.9：连点防护——检查/启动异步期间忽略重复点击（双击竞态）
+  try {
+    await startDebateNow(question);
+  } finally {
+    state.starting = false;
+  }
+}
+
+async function startDebateNow(question) {
 
   // 本地先保存配置，保证服务端用的是最新设置（设置面板当前值 → config.json）
   syncSettingsFromUI();
@@ -994,8 +1015,50 @@ async function startDebate() {
     const msg = (err && err.message) || String(err);
     // v0.11.7：后端门槛拒绝（<3 个填了 Key 的模型）与前端检查同款弹框——不可错过、绝不开跑
     if (/至少需要 3/.test(msg)) showKeyCheckModal(msg);
-    else toast("启动失败：" + msg, true);
+    // v0.11.9：后端报「已有一场讨论正在进行」→ 不弹死胡同错误：查服务端 running 会话并把 UI 挂上去
+    // （停止按钮立即可用）——双击竞态/页面重开后的自愈出口
+    else if (/已有一场讨论正在进行|同时只允许一场/.test(msg)) {
+      await attachRunningSession(msg);
+    } else toast("启动失败：" + msg, true);
   }
+}
+
+// v0.11.9：把 UI 挂到服务端正在跑的会话上（显示停止按钮并开流）。
+// 出口：「已有一场讨论正在进行」的后端拒绝——双击竞态或页面重开时不再死胡同。
+async function attachRunningSession(failedMsg) {
+  let sessions;
+  try {
+    sessions = await api("/api/sessions");
+  } catch (err) {
+    toast("启动失败：" + failedMsg, true);
+    return;
+  }
+  const live = (Array.isArray(sessions) ? sessions : []).find((s) => s && s.running);
+  if (!live) {
+    toast("启动失败：" + failedMsg, true);
+    return;
+  }
+  const known = state.sessions.find((s) => s.id === live.id) || {};
+  state.sessionId = live.id;
+  state.running = true;
+  state.viewing = null;
+  state.lastSeq = 0;
+  resetBoard();
+  setSessionTitle(live.question || known.question || "");
+  state.sessions = [
+    { id: live.id, question: live.question || known.question || "", mode: live.mode || known.mode || state.mode, time: live.time || known.time || new Date().toISOString(), running: true },
+    ...state.sessions.filter((s) => s.id !== live.id),
+  ];
+  renderSessions();
+  showPanel(null); // 面板与任务视图互斥：挂到任务时先关模型/设置面板
+  hideHistory();
+  showHome(false);
+  $("columns").hidden = false;
+  $("btnSend").hidden = true;
+  $("stopRow").hidden = false;
+  $("btnStopTop").hidden = false;
+  openStream();
+  toast("已有一场讨论正在进行，已切换到该任务（顶部「停止」可随时停）");
 }
 
 async function stopDebate() {

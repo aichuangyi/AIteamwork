@@ -39,4 +39,10 @@ package main
 // ② Key 输入框无任何「已保存」状态展示，用户误以为 Key 丢了；③ 刚输入未触发 change 的 Key 在
 // 点开始时与权威 hasKeys 刷新存在竞态。修复：keyRef 改用唯一 id；已保存 Key 显示占位提示；
 // 开跑前 flushKeyInputs 先落盘再对账。另修宽面板下拉清单被 td overflow:hidden 裁剪看不到的问题。
-const Version = "0.11.8"
+// v0.11.9 用户实测反馈：「问了一个问题直接报错，还没有暂停按钮」。排查：运行实例即 v0.11.8（update check
+// current=latest），截图 toast 文案「已配置 API Key」在全部 git 历史中从未存在——判定为旧版残留截图；
+// 但两个痛点在当前代码仍有真实缺陷：① 门槛报错只说数量、不知道哪个模型缺 Key；② 双击竞态下第二次
+// start 撞「已有一场讨论正在进行」只弹死胡同 toast（UI 不挂到 running 会话，没有停止按钮）。
+// 修复：门槛弹框列出缺 Key 的模型清单；startDebate 加 starting 连点防护；「已有一场讨论正在进行」
+// 拒绝时 attachRunningSession 查 /api/sessions 把 UI 挂到 running 会话（停止按钮立即可用）。
+const Version = "0.11.9"
