@@ -27,7 +27,8 @@ type Settings struct {
 	IncludeReasoning bool   `json:"includeReasoning"` // 暂不生效
 	Language         string `json:"language"`         // 模型发言语言：zh | en（进提示词）
 	TimeoutSec       int    `json:"timeoutSec"`
-	Retries          int    `json:"retries"` // 暂不生效
+	WebSearch        bool   `json:"webSearch"` // 联网搜索（v0.11.12）：开启后每场快速模式讨论按问题检索一次，结果注入各段发言
+	Retries          int    `json:"retries"`   // 暂不生效
 
 	// ---- 界面偏好（§9）：只影响展示层，引擎从不读取 ----
 	// 全部落在 exe 同目录 config.json（绿色版：不写注册表、不写系统目录）。

@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.11.12] - 联网搜索：讨论不再只靠模型记忆（用户需求）
+### 背景
+- 用户实测痛点：三个模型回答强时效问题（「大连市内一年内新开业的大型温泉」）时集体说「知识截止 2025 年 5 月、无法联网核实」——纯靠模型记忆答不了时效性问题。需求：软件自带联网检索，基于检索结果讨论。
+### 设计（用户确认口径）
+- **免费网页抓取**（DuckDuckGo HTML 版结果页，零配置、无需 Key，绿色版不引外部依赖）；**每场讨论按问题检索一次**，结果块注入所有段落的发言提示词（含主席收口段）；**先只做快速模式**（relay）；检索失败不中断讨论——降级为「按记忆回答」并广播 `search` 事件让 UI 如实告知。
+### Added
+- **首页「联网搜索」开关**（模式卡下方，勾选后每场讨论开始前生效；设置面板回显、落盘 `settings.webSearch`）
+- **`search.go`**：`webSearch` 抓取 DDG HTML 结果页（自报家门 UA、12s 超时、1MB 封顶）；`parseDDGResults` 解析标题/链接/摘要、解码 uddg 百分号编码跳转、清洗高亮标签、按 URL 去重、maxResults 截断（默认 5 上限 10）；解析不到结果返回错误（调用方降级）
+- **`formatSearchBlock`**：检索块注入各段提示词——明确要求模型「优先依据检索结果回答并标注来源；检索与记忆冲突以检索为准；检索不足时如实说明，不得编造来源或事实」
+- **`engine.go runRelay`**：round_start 前按问题检索一次；成功 → 注入 + 广播 `search {ok, count}`；失败 → 降级文本 + 广播 `search {ok:false, message}`——讨论照常进行
+- **`ui/app.js`**：`handleEvent` 新增 `case "search"`——成功 toast「已联网检索 N 条结果，将注入各模型发言」，失败 toast 如实告知降级
+- **`search_test.go`**：DDG HTML fixture 离线测试（uddg 解码 / 标签清洗 / 去重 / 截断 / 空结果报错 / 检索块格式）
+
 ## [0.11.11] - 「随便问一个问题直接报错」修复（用户实测）
 ### Root Cause
 - **「三个模型均测试联通，但随便问一个问题直接报错」（截图 toast「启动失败：hhmm没定义」）排查**：会话 `20261224-062752-1`（接力模式）实际**完整跑完**——`meta.json` status=done、三模型全发言、主席段 ok=true、board.md 齐全，引擎无故障。真凶在 UI：`renderSessions`（侧栏会话列表）条目 meta 行误写**未定义变量 `hhmm`**（v0.11.0 会话列表功能引入）——只要侧栏存在任意一条历史（非进行中）会话，模板字面量求值即抛 `ReferenceError: hhmm is not defined`；该异常从 `startDebate` 第 1007 行的 `renderSessions()` 抛出、被 catch 捕获后变成红色「启动失败：hhmm is not defined」toast，且 `openStream()`（其后一行）从未执行——服务端照常开跑并跑完会话，UI 却没进入运行态（无停止按钮、无 SSE 流、卡片不出现）。「随便」二字也吻合：没有历史会话时 forEach 体不执行、不报错，有历史就必现。

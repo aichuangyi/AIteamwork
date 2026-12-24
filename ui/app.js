@@ -115,7 +115,7 @@ const I18N = {
     labLang: "模型发言语言",
     btnOpenAppDir: "打开配置目录", btnOpenSessionsDir: "打开会话目录",
     dataHint: "绿色版：配置、Key、会话全部在 exe 同级目录，不写注册表、不写系统目录。",
-    secUpdate: "更新", labAutoUpdate: "启动时自动检查新版本", btnCheckUpdate: "检查更新",
+    secUpdate: "更新", labAutoUpdate: "启动时自动检查新版本", labWebSearch: "联网搜索（每场讨论前检索一次）", btnCheckUpdate: "检查更新",
     updTitle: "发现新版本", updLater: "否，下载后下次启动更新", updNow: "是，立即升级并重启",
     updChecking: "正在检查…", updLatest: "已是最新版本", updHasNew: "有版本可以更新（当前 v{c}，最新 v{l}）", updFail: "检查失败：",
     updDownloading: "正在下载新版本…", updApplying: "正在重启并安装…",
@@ -153,7 +153,7 @@ const I18N = {
     labLang: "Model reply language",
     btnOpenAppDir: "Open config folder", btnOpenSessionsDir: "Open sessions folder",
     dataHint: "Portable build: config, keys and sessions live next to the exe — no registry, no system folders.",
-    secUpdate: "Updates", labAutoUpdate: "Check for updates at startup",
+    secUpdate: "Updates", labAutoUpdate: "Check for updates at startup", labWebSearch: "Web search (once per debate)",
     btnCheckUpdate: "Check for updates",
     updTitle: "New version available", updLater: "No — download now, install on next launch", updNow: "Yes — update now and restart",
     updChecking: "Checking…", updLatest: "You're on the latest version", updHasNew: "A new version is available (current v{c}, latest v{l})", updFail: "Check failed: ",
@@ -739,6 +739,7 @@ function renderSettings() {
   $("cfgZoom").value = s.zoom || "md";
   $("cfgSidebarCollapsed").checked = !!s.sidebarCollapsed;
   $("cfgAutoUpdate").checked = s.autoCheckUpdate !== false;
+  $("cfgWebSearch").checked = !!s.webSearch;
   $("cfgTimeout").value = s.timeoutSec || 300;
   $("cfgMaxRounds").value = s.maxRounds || 5;
   $("cfgLanguage").value = s.language || "zh";
@@ -757,6 +758,7 @@ function syncSettingsFromUI() {
   s.zoom = $("cfgZoom").value || "md";
   s.sidebarCollapsed = $("cfgSidebarCollapsed").checked;
   s.autoCheckUpdate = $("cfgAutoUpdate").checked;
+  s.webSearch = $("cfgWebSearch").checked;
   s.timeoutSec = parseInt($("cfgTimeout").value, 10) || 300;
   s.maxRounds = parseInt($("cfgMaxRounds").value, 10) || 5;
   s.language = $("cfgLanguage").value || "zh";
@@ -1234,6 +1236,15 @@ function handleEvent(e) {
     case "round_end":
       if (!d.relay) showRoundBanner(`第 ${d.round} 轮结束`); // 快速模式不显示「轮结束」（v0.11.0）
       break;
+    case "search": {
+      // v0.11.12 联网搜索：检索成功/失败都如实告知（失败 = 本场按记忆回答）
+      if (d.ok) {
+        toast(`已联网检索 ${d.count} 条结果，将注入各模型发言`);
+      } else {
+        toast(`联网检索失败（${d.message || "未知原因"}），本场讨论基于模型记忆进行`, true);
+      }
+      break;
+    }
     case "final":
       showRoundBanner(`综合结论：${d.speaker}`);
       break;

@@ -252,6 +252,22 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 		hub.publish("format_note", payload)
 	}
 
+	// v0.11.12 联网搜索：开启时每场讨论按问题检索一次（免费网页抓取），
+	// 检索块注入所有段落的发言上下文——模型从「凭记忆答」变成「基于检索结果答」。
+	// 检索失败不中断讨论：降级为「按记忆回答」，并广播 search 事件让 UI 如实告知。
+	searchBlock := ""
+	if cfg.Settings.WebSearch {
+		results, serr := webSearch(s.Question, 5)
+		at := time.Now().Format("2006-01-02 15:04")
+		if serr != nil {
+			searchBlock = "\n\n---\n## 联网搜索\n本次联网检索失败（" + serr.Error() + "），本场讨论基于模型记忆进行，无法核实强时效信息。\n"
+			hub.publish("search", map[string]any{"ok": false, "message": serr.Error()})
+		} else {
+			searchBlock = formatSearchBlock(results, s.Question, at)
+			hub.publish("search", map[string]any{"ok": true, "count": len(results)})
+		}
+	}
+
 	// 段1..段N：顺序发言（round=1）。段1 = 开题，其余 = 三小节增删改。
 	// relay=true：UI 用「依次发言」横幅而不是「第 1 轮开始」（快速模式没有轮次概念，v0.11.0）。
 	hub.publish("round_start", map[string]any{"round": 1, "speakers": modelIDs(models), "relay": true})
@@ -267,7 +283,7 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 			kind = relayKindOpening
 		}
 		seg := relaySegment{Index: i + 1, Total: len(models), Kind: kind}
-		body, errMsg := speakRelay(ctx, s, m, 1, 0, timeoutSec, language, seg, nil, hub)
+		body, errMsg := speakRelay(ctx, s, m, 1, 0, timeoutSec, language, seg, nil, searchBlock, hub)
 		if errMsg != "" {
 			noteAbsent(m, errMsg)
 			continue
@@ -317,7 +333,7 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 	// 快速模式 = 模型1→模型2→模型3→模型1总结，一轮即结束，不应出现「第 2 轮」横幅。
 	// 黑板锚点仍用 round=2（机读契约：段N+1 主席收口的唯一标识，导出与测试依赖它）。
 	seg := relaySegment{Index: len(models) + 1, Total: len(models), Kind: relayKindChair}
-	body, errMsg := speakRelay(ctx, s, chair, 2, 0, timeoutSec, language, seg, assigned, hub)
+	body, errMsg := speakRelay(ctx, s, chair, 2, 0, timeoutSec, language, seg, assigned, searchBlock, hub)
 	if errMsg != "" {
 		noteAbsent(chair, errMsg)
 	} else {
@@ -619,7 +635,7 @@ func watchStall(ctx context.Context, m ModelConfig, hub *hub, timeoutSec int,
 // 与旧 speak 的区别：**返回正文**（调用方要解析三小节 / 主席处置），
 // 并按段类型切换提示词。返回 (body, "") 表示成功。
 func speakRelay(ctx context.Context, s *Session, m ModelConfig, round, rev, timeoutSec int,
-	language string, seg relaySegment, pending []ChangeItem, hub *hub) (string, string) {
+	language string, seg relaySegment, pending []ChangeItem, searchBlock string, hub *hub) (string, string) {
 	// 读黑板（引擎代读，§2 规则 1）→ 过滤出接力上下文视图
 	data, err := os.ReadFile(s.BoardPath)
 	if err != nil {
@@ -629,7 +645,7 @@ func speakRelay(ctx context.Context, s *Session, m ModelConfig, round, rev, time
 	}
 	contextText := buildRelayContext(s.Question, parseBoard(string(data)))
 	return speakCoreErr(ctx, s, m, round, rev, timeoutSec, language,
-		buildRelayPrompt(m, seg, language, pending), contextText, hub)
+		buildRelayPrompt(m, seg, language, pending, searchBlock), contextText, hub)
 }
 
 // abortRelay 发言失败收尾：用户停止 → stopped，其余 → error（M2 停止正确性）。
@@ -676,7 +692,7 @@ type relaySegment struct {
 // buildRelayPrompt 快速模式段提示词（§3.1 + §4.3）。
 // 三小节标题与处置格式是**机器契约**：固定字面量、不随输出语言变化，
 // 与 `aiteamwork-verdict` 围栏名同理——否则英文模式要先翻译再解析。
-func buildRelayPrompt(m ModelConfig, seg relaySegment, language string, pending []ChangeItem) string {
+func buildRelayPrompt(m ModelConfig, seg relaySegment, language string, pending []ChangeItem, searchBlock string) string {
 	var b strings.Builder
 	b.WriteString(personaText(m))
 	b.WriteString(fmt.Sprintf("\n用%s回答，语气对等、直接。\n", languageName(language)))
@@ -708,6 +724,9 @@ func buildRelayPrompt(m ModelConfig, seg relaySegment, language string, pending 
 		} else {
 			b.WriteString("\n待处置清单为空（前面没有产出任何变更），本栏写「无」。\n")
 		}
+	}
+	if searchBlock != "" {
+		b.WriteString(searchBlock)
 	}
 	return b.String()
 }
