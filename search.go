@@ -115,3 +115,26 @@ func formatSearchBlock(results []SearchResult, query, at string) string {
 	}
 	return b.String()
 }
+
+// searchForSpeaker v0.11.13：联网搜索改为「每个模型各自检索一遍」。
+// 用户实测反馈：一场共享一次检索效果不好——开头没搜到（或搜偏了）内容，后面所有模型都在瞎猜。
+// 现在每个模型发言前（含主席收口段）都独立检索、结果只注入该模型本段的提示词，互不影响：
+// 某一段检索失败只降级该段（按记忆回答），不影响其他段；每段都广播 search 事件（带 speaker）
+// 让 UI 能按模型如实告知。未开启联网搜索时返回空串（不检索、不广播）。
+func searchForSpeaker(s *Session, m ModelConfig, cfg *AppConfig, hub *hub) string {
+	if cfg == nil || !cfg.Settings.WebSearch {
+		return ""
+	}
+	results, serr := webSearch(s.Question, 5)
+	at := time.Now().Format("2006-01-02 15:04")
+	if serr != nil {
+		hub.publish("search", map[string]any{
+			"ok": false, "speaker": m.ID, "name": m.Name, "message": serr.Error(),
+		})
+		return "\n\n---\n## 联网搜索\n本段发言前的联网检索失败（" + serr.Error() + "），本段基于模型记忆回答，无法核实强时效信息。\n"
+	}
+	hub.publish("search", map[string]any{
+		"ok": true, "speaker": m.ID, "name": m.Name, "count": len(results),
+	})
+	return formatSearchBlock(results, s.Question, at)
+}

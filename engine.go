@@ -146,6 +146,10 @@ var relaySlot = make(chan struct{}, 1)
 // newSessionDirFn 可替换（测试注入目录创建失败路径用，B2 回归测试）。
 var newSessionDirFn = newSessionDir
 
+// titleGenFn 短标题生成入口（包级可变，单测在 TestMain 里置 nil 关闭）：
+// 生成短标题要额外调用一次模型，会干扰按「调用次数 / 响应顺序」断言的 stub 测试。
+var titleGenFn = generateShortTitle
+
 // startRelay 接力模式入口（包装 startSession，测试与旧调用兼容）。
 func startRelay(cfg *AppConfig, models []ModelConfig, question string) (*Session, error) {
 	return startSession(cfg, models, question, "relay")
@@ -206,6 +210,9 @@ func startSession(cfg *AppConfig, models []ModelConfig, question, mode string) (
 		defer func() { close(s.done) }()
 		defer func() { <-relaySlot }() // 会话结束（含停止/出错）释放闸位
 		defer removeSession(sid)
+		if titleGenFn != nil { // v0.11.13 短标题：第一个模型概括问题（异步，不阻塞讨论）
+			go titleGenFn(s, cfg)
+		}
 		switch s.Mode {
 		case "roundtable":
 			runRoundtable(ctx, s, cfg)
@@ -222,6 +229,65 @@ func modelIDs(models []ModelConfig) []string {
 		out = append(out, m.ID)
 	}
 	return out
+}
+
+// shortTitleMaxRunes 侧栏标题最多显示的字符数（用户口径：「十几个字」）。
+const shortTitleMaxRunes = 16
+
+// generateShortTitle v0.11.13：用第一个模型的能力把问题概括成十几个字的短标题，
+// 侧栏会话条目单行显示（不再把整段问题挤在窄侧栏里）。
+// 异步执行不阻塞讨论开跑；任何失败都回退为「问题截断」，侧栏总有可读标题。
+// 结果落 meta.shortTitle（侧栏刷新后仍是短标题），并广播 title 事件让 UI 实时更新。
+func generateShortTitle(s *Session, cfg *AppConfig) {
+	title := ""
+	if len(s.Models) > 0 {
+		if m := s.Models[0]; m.APIKey != "" {
+			if adapter := newAdapter(m.Provider); adapter != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+				res, err := adapter.Stream(ctx, ChatRequest{
+					System:    "你是标题助手。把用户的问题概括成一个简洁的短标题（中文不超过 15 个字，英文不超过 8 个词）。只输出标题本身：不要引号、不要书名号、不要解释、不要换行。",
+					Messages:  []Message{{Role: "user", Content: s.Question}},
+					MaxTokens: 256,
+				}, m, func(Delta) {})
+				cancel()
+				if err == nil {
+					title = cleanShortTitle(res.Text)
+				}
+			}
+		}
+	}
+	if title == "" {
+		title = fallbackShortTitle(s.Question)
+	}
+	if title == "" {
+		return
+	}
+	mergeMeta(s.Dir, map[string]any{"shortTitle": title})
+	globalHub.publish("title", map[string]any{"session": s.ID, "shortTitle": title})
+}
+
+// cleanShortTitle 清洗模型返回的标题：取首行、去包裹符号与「标题：」前缀、按字符截断。
+// 顺序有讲究：先剥掉 ** / 「」 这类包裹，再剥「标题：」前缀，否则 `**标题：xxx**` 剥不干净。
+func cleanShortTitle(s string) string {
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		s = s[:i]
+	}
+	trimClutter := func(v string) string {
+		return strings.Trim(strings.TrimSpace(v), " \t\"'“”‘’「」『』《》〈〉【】[]()（）*#`~：:。.、，,！!？?")
+	}
+	s = trimClutter(s)
+	for _, p := range []string{"短标题：", "短标题:", "标题：", "标题:", "Title:", "title:", "Title：", "Short title:", "Short title："} {
+		if strings.HasPrefix(s, p) {
+			s = trimClutter(strings.TrimPrefix(s, p))
+		}
+	}
+	return truncateRunes(s, shortTitleMaxRunes)
+}
+
+// fallbackShortTitle 模型不可用/失败时的兜底：问题压成一行后截断。
+func fallbackShortTitle(q string) string {
+	q = strings.Join(strings.Fields(q), " ")
+	return truncateRunes(q, shortTitleMaxRunes)
 }
 
 // runRelay 快速模式四段式（§3.1 v1.3）：段1 A → 段2 B → 段3 C → 段4 A（主席收口）。
@@ -252,21 +318,9 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 		hub.publish("format_note", payload)
 	}
 
-	// v0.11.12 联网搜索：开启时每场讨论按问题检索一次（免费网页抓取），
-	// 检索块注入所有段落的发言上下文——模型从「凭记忆答」变成「基于检索结果答」。
-	// 检索失败不中断讨论：降级为「按记忆回答」，并广播 search 事件让 UI 如实告知。
-	searchBlock := ""
-	if cfg.Settings.WebSearch {
-		results, serr := webSearch(s.Question, 5)
-		at := time.Now().Format("2006-01-02 15:04")
-		if serr != nil {
-			searchBlock = "\n\n---\n## 联网搜索\n本次联网检索失败（" + serr.Error() + "），本场讨论基于模型记忆进行，无法核实强时效信息。\n"
-			hub.publish("search", map[string]any{"ok": false, "message": serr.Error()})
-		} else {
-			searchBlock = formatSearchBlock(results, s.Question, at)
-			hub.publish("search", map[string]any{"ok": true, "count": len(results)})
-		}
-	}
+	// v0.11.13 联网搜索（用户实测反馈）：一场共享一次检索效果不好——开头没搜到内容，
+	// 后面所有模型都在瞎猜。改为每个模型发言前各自检索一遍（见 searchForSpeaker），
+	// 检索块只注入该模型本段的提示词，某段检索失败也只降级该段。
 
 	// 段1..段N：顺序发言（round=1）。段1 = 开题，其余 = 三小节增删改。
 	// relay=true：UI 用「依次发言」横幅而不是「第 1 轮开始」（快速模式没有轮次概念，v0.11.0）。
@@ -283,6 +337,7 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 			kind = relayKindOpening
 		}
 		seg := relaySegment{Index: i + 1, Total: len(models), Kind: kind}
+		searchBlock := searchForSpeaker(s, m, cfg, hub) // v0.11.13：每个模型各自检索一遍，只注入本段
 		body, errMsg := speakRelay(ctx, s, m, 1, 0, timeoutSec, language, seg, nil, searchBlock, hub)
 		if errMsg != "" {
 			noteAbsent(m, errMsg)
@@ -333,6 +388,7 @@ func runRelay(ctx context.Context, s *Session, cfg *AppConfig) {
 	// 快速模式 = 模型1→模型2→模型3→模型1总结，一轮即结束，不应出现「第 2 轮」横幅。
 	// 黑板锚点仍用 round=2（机读契约：段N+1 主席收口的唯一标识，导出与测试依赖它）。
 	seg := relaySegment{Index: len(models) + 1, Total: len(models), Kind: relayKindChair}
+	searchBlock := searchForSpeaker(s, chair, cfg, hub) // v0.11.13：主席段也独立检索一遍
 	body, errMsg := speakRelay(ctx, s, chair, 2, 0, timeoutSec, language, seg, assigned, searchBlock, hub)
 	if errMsg != "" {
 		noteAbsent(chair, errMsg)

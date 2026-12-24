@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.11.13] - 侧栏短标题 + 删除按钮去红框 + 每个模型各自联网检索（用户实测反馈三件）
+### 背景
+- 用户实测反馈：① 侧栏会话条目把整段问题挤在一行、还出现横向滚动条——希望**只显示一行**、**用第一个模型的能力把内容概括到十几个字**、多余文字不显示、**鼠标停留用提示框显示精简后的内容**；② **删除按钮不用特别显示**，和其他文字一样的字体字号，不要红色框；③ 联网搜索「一次搜索效果不好」——一场共享一次检索，开头没搜到内容后面所有模型都在瞎猜，要求**每个模型都单独搜索一遍**。
+### Added
+- **短标题生成 `generateShortTitle`**（`engine.go`）：会话开跑时异步用**第一个模型**把问题概括成 ≤16 字短标题（`MaxTokens 256` 防思考型模型吃掉预算；40s 独立超时，不随会话停止而取消，也不阻塞 `round_start`）；`cleanShortTitle` 取首行、去引号/书名号/`标题：` 前缀与首尾标点后按字符截断；模型不可用或失败回退 `fallbackShortTitle`（问题压成一行截断）——侧栏总有可读标题。结果落 `meta.shortTitle` 并广播 `title` 事件（`{session, shortTitle}`）让侧栏实时更新
+- **`/api/sessions` 返回 `shortTitle`**（`server.go`）：`item` 结构体加字段读 `meta["shortTitle"]`
+- **侧栏渲染**（`ui/app.js`）：条目显示 `shortTitle || question`，`btn.title` hover 提示框显示短标题全文；`handleEvent` 新增 `case "title"` 实时刷新侧栏；`attachRunningSession` 带入 `shortTitle`
+- **`searchForSpeaker`**（`search.go`）：联网搜索改为**每个模型发言前各自检索一遍**（含主席收口段），检索块**只注入该段提示词**，各自成功/失败互不影响；每段广播 `search {ok, speaker, name, count|message}`
+### Changed
+- **`runRelay`**（`engine.go`）：移除 v0.11.12 的「一场共享一次检索」块，改为段循环与主席段各自调用 `searchForSpeaker`
+- **`ui/app.js` `case "search"`**：toast 按模型归属如实告知——「〈模型名〉已联网检索 N 条结果」/「〈模型名〉联网检索失败（原因），该模型基于记忆回答」
+- **`ui/style.css`**：`.session-list` 加 `overflow-x: hidden`（侧栏无横向滚动条）；删掉 `.session-menu-item.danger` 规则
+- **`ui/app.js openSessionMenu`**：删除 / 确认删除两项去掉 `"danger"` class——与其他菜单项同字体同字号
+### Tests
+- 新增 `title_test.go`：`cleanShortTitle` 清洗（引号/书名号/`标题：` 前缀/首行/超长截断）、`fallbackShortTitle` 折叠空白与截断、`searchForSpeaker` 未开启联网搜索时不检索不广播
+### 说明
+- 每个模型仍走同一免费检索后端（DuckDuckGo HTML，零配置），同一问题检索结果会相近；本次改动保证**每段独立检索、独立注入、独立降级**（不会因某一次检索失败让全场的模型都凭记忆瞎猜）。若要让各模型用各自供应商的联网能力，需要 per-model 搜索配置，另行评估
+### 范围
+- 联网搜索仍只作用于**快速模式（relay）**；圆桌模式（roundtable）的联网检索未包含在本次改动中
+
 ## [0.11.12] - 联网搜索：讨论不再只靠模型记忆（用户需求）
 ### 背景
 - 用户实测痛点：三个模型回答强时效问题（「大连市内一年内新开业的大型温泉」）时集体说「知识截止 2025 年 5 月、无法联网核实」——纯靠模型记忆答不了时效性问题。需求：软件自带联网检索，基于检索结果讨论。

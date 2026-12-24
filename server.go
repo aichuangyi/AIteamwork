@@ -429,15 +429,16 @@ func newMux(port int) *http.ServeMux {
 			return
 		}
 		type item struct {
-			ID      string `json:"id"`
-			Dir     string `json:"dir"`
-			Q       string `json:"question"`
-			Mode    string `json:"mode"`
-			Total   any    `json:"total"`
-			Time    string `json:"time"`
-			Pinned  bool   `json:"pinned"`
-			Running bool   `json:"running"` // v0.11.7：内存表实时状态——前端据此自愈「卡在进行中」
-			Status  string `json:"status"`  // meta.json 终态（done/stopped/error；运行中为空）
+			ID         string `json:"id"`
+			Dir        string `json:"dir"`
+			Q          string `json:"question"`
+			Mode       string `json:"mode"`
+			Total      any    `json:"total"`
+			Time       string `json:"time"`
+			Pinned     bool   `json:"pinned"`
+			Running    bool   `json:"running"`    // v0.11.7：内存表实时状态——前端据此自愈「卡在进行中」
+			Status     string `json:"status"`     // meta.json 终态（done/stopped/error；运行中为空）
+			ShortTitle string `json:"shortTitle"` // v0.11.13 短标题（空 = 尚未生成，前端回退显示问题）
 		}
 		out := make([]item, 0) // 非 nil，空列表序列化为 [] 而不是 null（前端 .map 依赖数组）
 		for _, e := range entries {
@@ -454,15 +455,16 @@ func newMux(port int) *http.ServeMux {
 				continue
 			}
 			out = append(out, item{
-				ID:      e.Name(),
-				Dir:     filepath.Join(root, e.Name()),
-				Q:       asString(m["question"]),
-				Mode:    asString(m["mode"]),
-				Total:   m["total"],
-				Time:    asString(m["startedAt"]),
-				Pinned:  asBool(m["pinned"]),
-				Running: isSessionLive(e.Name()), // v0.11.7：内存表实时状态（meta 的 status 只在收尾时写，不能当运行依据）
-				Status:  asString(m["status"]),
+				ID:         e.Name(),
+				Dir:        filepath.Join(root, e.Name()),
+				Q:          asString(m["question"]),
+				Mode:       asString(m["mode"]),
+				Total:      m["total"],
+				Time:       asString(m["startedAt"]),
+				Pinned:     asBool(m["pinned"]),
+				Running:    isSessionLive(e.Name()), // v0.11.7：内存表实时状态（meta 的 status 只在收尾时写，不能当运行依据）
+				Status:     asString(m["status"]),
+				ShortTitle: asString(m["shortTitle"]), // v0.11.13 侧栏短标题（第一个模型概括，≤16 字）
 			})
 		}
 		// 置顶优先，其余按时间倒序（前端也排一遍，双保险）

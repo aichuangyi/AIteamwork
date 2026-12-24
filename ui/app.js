@@ -1048,7 +1048,7 @@ async function attachRunningSession(failedMsg) {
   resetBoard();
   setSessionTitle(live.question || known.question || "");
   state.sessions = [
-    { id: live.id, question: live.question || known.question || "", mode: live.mode || known.mode || state.mode, time: live.time || known.time || new Date().toISOString(), running: true },
+    { id: live.id, shortTitle: live.shortTitle || known.shortTitle || "", question: live.question || known.question || "", mode: live.mode || known.mode || state.mode, time: live.time || known.time || new Date().toISOString(), running: true },
     ...state.sessions.filter((s) => s.id !== live.id),
   ];
   renderSessions();
@@ -1237,11 +1237,21 @@ function handleEvent(e) {
       if (!d.relay) showRoundBanner(`第 ${d.round} 轮结束`); // 快速模式不显示「轮结束」（v0.11.0）
       break;
     case "search": {
-      // v0.11.12 联网搜索：检索成功/失败都如实告知（失败 = 本场按记忆回答）
+      // v0.11.13 联网搜索改为每个模型各自检索一遍：按 speaker 归属如实告知（失败只降级该模型本段）
+      const who = d.name || d.speaker || "";
       if (d.ok) {
-        toast(`已联网检索 ${d.count} 条结果，将注入各模型发言`);
+        toast(`${who} 已联网检索 ${d.count} 条结果`);
       } else {
-        toast(`联网检索失败（${d.message || "未知原因"}），本场讨论基于模型记忆进行`, true);
+        toast(`${who} 联网检索失败（${d.message || "未知原因"}），该模型基于记忆回答`, true);
+      }
+      break;
+    }
+    case "title": {
+      // v0.11.13 短标题生成完成：侧栏条目立即换成短标题（不必刷新页面）
+      const hit = state.sessions.find((x) => x.id === d.session);
+      if (hit) {
+        hit.shortTitle = d.shortTitle || "";
+        renderSessions();
       }
       break;
     }
@@ -1568,12 +1578,12 @@ function openSessionMenu(anchor, s, confirmDelete) {
     title.className = "session-menu-title";
     title.textContent = "删除该会话？";
     menu.appendChild(title);
-    addItem("确认删除（不可恢复）", "danger", () => { closeSessionMenu(); doDeleteSession(s); });
+    addItem("确认删除（不可恢复）", "", () => { closeSessionMenu(); doDeleteSession(s); });
     addItem("取消", "", () => closeSessionMenu());
   } else {
     addItem("重命名", "", () => { closeSessionMenu(); startRenameSession(s); });
     addItem(s.pinned ? "取消置顶" : "置顶", "", () => { closeSessionMenu(); togglePinSession(s); });
-    addItem("删除", "danger", () => openSessionMenu(anchor, s, true));
+    addItem("删除", "", () => openSessionMenu(anchor, s, true));
   }
   document.body.appendChild(menu);
   const r = anchor.getBoundingClientRect();
@@ -1713,10 +1723,12 @@ function renderSessions() {
     btn.type = "button";
     btn.className = "session-item" + (s.id === activeSid ? " active" : "");
     btn.dataset.sid = s.id;
-    btn.title = s.question || s.id || "";
+    // v0.11.13 侧栏单行短标题（第一个模型概括，≤16 字）；hover 提示框显示短标题全文
+    const label = s.shortTitle || s.question || "";
+    btn.title = label || s.id || "";
     const q = document.createElement("span");
     q.className = "s-q";
-    q.textContent = s.question || "（无问题文本）";
+    q.textContent = label || "（无问题文本）";
     const meta = document.createElement("span");
     meta.className = "s-meta";
     meta.textContent = s.running
